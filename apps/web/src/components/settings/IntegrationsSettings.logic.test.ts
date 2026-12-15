@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { type EnvironmentId } from "@t3tools/contracts";
 
-import { clearBrowserProfileData } from "./IntegrationsSettings";
+import { browserImportDestination, clearBrowserProfileData } from "./IntegrationsSettings";
 
 const environmentId = "environment-a" as EnvironmentId;
 const secondEnvironmentId = "environment-b" as EnvironmentId;
@@ -29,5 +29,19 @@ describe("clearBrowserProfileData with server browsers", () => {
       }),
     ).rejects.toBe(failure);
     expect(bridge.clearCookies).toHaveBeenCalledWith(environmentId, "profile-a");
+  });
+});
+
+describe("browser import destination", () => {
+  it("targets the selected desktop partition and never redirects an offline selection", () => {
+    const host = { environmentId };
+    const remote = { environmentId: secondEnvironmentId };
+    expect(browserImportDestination(host, [secondEnvironmentId], [host, remote])).toBe(remote);
+    expect(browserImportDestination(host, [secondEnvironmentId], [host])).toBeUndefined();
+    expect(browserImportDestination(host, [], [host])).toBeUndefined();
+    expect(
+      browserImportDestination(host, [environmentId, secondEnvironmentId], [host]),
+    ).toBeUndefined();
+    expect(browserImportDestination(host, null, [remote, host])).toBe(host);
   });
 });

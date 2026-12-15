@@ -1169,6 +1169,18 @@ function BrowserAutoShowFloatingPreviewSetting({ disabled }: { readonly disabled
   );
 }
 
+// The importer runs on this desktop. Its persistent tab partition is also
+// keyed by environment, even when two environments share a profile name.
+export function browserImportDestination<T extends { readonly environmentId: EnvironmentId }>(
+  primary: T | null | undefined,
+  selectedIds: readonly EnvironmentId[] | null,
+  connected: readonly T[],
+) {
+  if (selectedIds === null) return primary;
+  if (selectedIds.length !== 1) return undefined;
+  return connected.find((candidate) => candidate.environmentId === selectedIds[0]);
+}
+
 function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
@@ -1178,11 +1190,16 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
   // Profile edits pair with profile data on disk, so they save for this device in every scope.
   const updateSettings = useUpdatePrimarySettings();
   const updateDefaultProfile = useUpdateScopedSettings();
-  const { scope } = useSettingsScope();
+  const { scope, connectedEnvironments } = useSettingsScope();
   // The default profile is a device preference, which a project cannot override.
   const defaultProfileReadOnly = scope.kind === "project" || scope.kind === "checkout";
   const { environments, isReady: environmentsReady } = useEnvironments();
   const primaryEnvironment = usePrimaryEnvironment();
+  const destination = browserImportDestination(
+    primaryEnvironment,
+    scope.kind === "all" ? null : scope.environmentIds,
+    connectedEnvironments,
+  );
   // Cookie import runs on this desktop, whose policy the primary environment reports.
   const messages = useMessages();
   const cookieImportDenial = managedCapabilityDenial(
@@ -1333,8 +1350,14 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
     environmentId: EnvironmentId,
     input: { readonly sourceProfileDirectory: string; readonly target: WizardTarget },
   ): Promise<ImportOutcome> => {
-    if (!previewBridge) return { kind: "blocked", reason: "sessionUnavailable" };
-    if (!settingsHydrated) return { kind: "blocked", reason: "sessionUnavailable" };
+    if (
+      !previewBridge ||
+      !settingsHydrated ||
+      destination?.environmentId !== environmentId ||
+      cookieImportDenial !== undefined
+    ) {
+      return { kind: "blocked", reason: "sessionUnavailable" };
+    }
     if (
       input.target.kind === "existing" &&
       !resolveBrowserProfiles(getClientSettings().browserProfiles).some(
@@ -1419,16 +1442,17 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
                   {importableSources.map((source) => (
                     <MenuItem
                       key={source.id}
-                      disabled={!settingsHydrated || primaryEnvironment == null}
+                      disabled={!settingsHydrated || destination == null}
                       onClick={() => {
-                        if (!settingsHydrated || primaryEnvironment == null) return;
+                        if (!settingsHydrated || destination == null) return;
                         setImportSession({
                           source,
-                          environmentId: primaryEnvironment.environmentId,
+                          environmentId: destination.environmentId,
                           environmentName: resolveEnvironmentOptionLabel({
-                            isPrimary: true,
-                            environmentId: primaryEnvironment.environmentId,
-                            runtimeLabel: primaryEnvironment.label,
+                            isPrimary:
+                              destination.environmentId === primaryEnvironment?.environmentId,
+                            environmentId: destination.environmentId,
+                            runtimeLabel: destination.label,
                           }),
                         });
                       }}
@@ -1436,7 +1460,7 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
                       {source.name}
                     </MenuItem>
                   ))}
-                  {primaryEnvironment == null ? (
+                  {destination == null ? (
                     <MenuItem disabled>
                       <T>Connect to an environment to import cookies</T>
                     </MenuItem>
