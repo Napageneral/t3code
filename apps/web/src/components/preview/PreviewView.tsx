@@ -76,6 +76,7 @@ import { subscribePreviewAction } from "./previewActionBus";
 import { closePreviewSession } from "./closePreviewSession";
 import { openPreviewSession } from "./openPreviewSession";
 import { showPreviewPopup } from "./showPreviewPopup";
+import { MacDeskSwitch } from "./MacDesk";
 import { PreviewChromeRow } from "./PreviewChromeRow";
 import { PreviewEmptyState } from "./PreviewEmptyState";
 import { PreviewMoreMenu, type PreviewMoreMenuActions } from "./PreviewMoreMenu";
@@ -193,13 +194,25 @@ function focusPreviewPage(runtimeTabId: string) {
   focusPreviewWebview(runtimeTabId);
 }
 
-export function PreviewView({
+export function PreviewView(props: Props) {
+  return (
+    <MacDeskSwitch
+      key={JSON.stringify([props.threadRef.environmentId, props.threadRef.threadId, props.tabId])}
+      environmentId={props.threadRef.environmentId}
+    >
+      {(action) => <StandardPreviewView {...props} macAction={action} />}
+    </MacDeskSwitch>
+  );
+}
+
+function StandardPreviewView({
+  macAction,
   threadRef,
   tabId: requestedTabId,
   configuredUrls,
   visible,
   onSendAnnotation,
-}: Props) {
+}: Props & { macAction?: React.ReactNode }) {
   const gt = useGT();
   const messages = useMessages();
   const urlInputRef = useRef<HTMLInputElement | null>(null);
@@ -1046,16 +1059,19 @@ export function PreviewView({
             : undefined
         }
         leadingActions={
-          activeProfileId !== browserDefaults.profileId ? (
-            <SharedTooltipTrigger
-              render={<Badge variant="outline" className="max-w-28 shrink-0" />}
-              label={activeProfileName}
-            >
-              <span className="truncate" dir={textDirection(activeProfileName)}>
-                {activeProfileName}
-              </span>
-            </SharedTooltipTrigger>
-          ) : null
+          <>
+            {macAction}
+            {activeProfileId !== browserDefaults.profileId ? (
+              <SharedTooltipTrigger
+                render={<Badge variant="outline" className="max-w-28 shrink-0" />}
+                label={activeProfileName}
+              >
+                <span className="truncate" dir={textDirection(activeProfileName)}>
+                  {activeProfileName}
+                </span>
+              </SharedTooltipTrigger>
+            ) : null}
+          </>
         }
         trailingActions={
           moreMenuActions ? (
