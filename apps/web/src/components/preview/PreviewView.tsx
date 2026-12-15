@@ -193,11 +193,13 @@ function focusPreviewPage(runtimeTabId: string) {
 }
 
 export function PreviewView(props: Props) {
+  const scope = JSON.stringify([
+    props.threadRef.environmentId,
+    props.threadRef.threadId,
+    props.tabId,
+  ]);
   return (
-    <MacDeskSwitch
-      key={JSON.stringify([props.threadRef.environmentId, props.threadRef.threadId, props.tabId])}
-      environmentId={props.threadRef.environmentId}
-    >
+    <MacDeskSwitch key={scope} scope={scope} environmentId={props.threadRef.environmentId}>
       {(action) => <StandardPreviewView {...props} macAction={action} />}
     </MacDeskSwitch>
   );

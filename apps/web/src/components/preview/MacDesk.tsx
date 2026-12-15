@@ -4,6 +4,8 @@ import {
   type DesktopPreviewWebviewConfig,
 } from "@t3tools/contracts";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import * as Schema from "effect/Schema";
+import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { T, useGT } from "gt-react";
 import { Monitor, RefreshCw, X } from "lucide-react";
 import { useBrowserDefaults } from "~/browser/browserDefaults";
@@ -14,13 +16,16 @@ import { previewBridge } from "./previewBridge";
 // Private build. These are the two paired environment identities, never display names.
 const work1 = "1341e4be-d935-40e1-9259-978790b3f33a";
 const mac = "4c0f3ee9-3b85-4501-87a2-9a8b69d1bc0d";
+const selectionSchema = Schema.NullOr(Schema.String);
 const desk = "https://supply-ops.moonsleep.co/";
 
 export function MacDeskSwitch({
   environmentId,
+  scope,
   children,
 }: {
   environmentId: EnvironmentId;
+  scope: string;
   children: (action?: ReactNode) => ReactNode;
 }) {
   const gt = useGT();
@@ -29,7 +34,7 @@ export function MacDeskSwitch({
   const localAccess = useEnvironmentScope(primary, AuthPreviewOperateScope);
   const remoteAccess = useEnvironmentScope(environmentId, AuthPreviewOperateScope);
   const { profiles } = useBrowserDefaults();
-  const [selection, select] = useState<string | null>(null);
+  const [selection, select] = useLocalStorage(`t3code:mac-desk:${scope}`, null, selectionSchema);
   const chrome = profiles.filter(
     (p) => p.kind === "persistent" && p.id !== "default" && /^Chrome(?: [0-9]+)?$/.test(p.name),
   );
@@ -41,7 +46,6 @@ export function MacDeskSwitch({
     remoteAccess &&
     !!previewBridge?.getPreviewConfig;
   const selected = allowed && chrome.find((p) => p.id === selection);
-  if (selection && (!selected || !original)) select(null);
   if (!allowed || !original || !primary) return children();
   if (!selected) {
     return children(
