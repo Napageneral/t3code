@@ -2712,6 +2712,7 @@ code {
     max-width: calc(100% - 12px);
   }
   & td[data-prefix]::before {
+    content: attr(data-heading) ": ";
     content: attr(data-heading) ": " / "";
   }
   & td[data-fold]:empty::after {
@@ -2766,6 +2767,7 @@ code {
     text-align: end;
   }
   & td:not(:first-child)::before {
+    content: attr(data-heading);
     content: attr(data-heading) / "";
     display: block;
     white-space: normal;
@@ -2785,6 +2787,12 @@ code {
   & td:empty::after {
     content: "\2014";
   }
+}
+
+.chat-table-view:not(:has([data-slot="scroll-area-viewport"][data-overflow-x-end]))
+  .chat-table-swipe-cue {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .chat-markdown [data-markdown-math] {

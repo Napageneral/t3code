@@ -1617,4 +1617,34 @@ describe("responsive Markdown tables", () => {
       maxRank = Math.max(maxRank, rank[layout]);
     }
   });
+  it("measures tabular digits and bold totals without overlapping numbers on phones", async () => {
+    setup();
+    const text = [
+      "| Region | Q1 | Q2 | Q3 |",
+      "| --- | --- | --- | --- |",
+      "| West | $1,111.11 | $1,171.11 | $1,117.11 |",
+      "| **Total** | **$1,111.11** | **$1,171.11** | **$1,117.11** |",
+    ].join("\n");
+    for (const width of [320, 350, 390]) {
+      await using screen = await render(
+        <div style={{ width }}>
+          <ChatMarkdown cwd={undefined} text={text} />
+        </div>,
+      );
+      const table = screen.container.querySelector("table")!;
+      for (const row of Array.from(table.tBodies[0]!.rows)) {
+        let prevRight = -Infinity;
+        for (const cell of Array.from(row.cells)) {
+          expect(cell.scrollWidth).toBeLessThanOrEqual(cell.clientWidth + 1);
+          const range = document.createRange();
+          range.selectNodeContents(cell);
+          const rect = range.getBoundingClientRect();
+          if (prevRight !== -Infinity) {
+            expect(rect.left).toBeGreaterThanOrEqual(prevRight - 0.5);
+          }
+          prevRight = rect.right;
+        }
+      }
+    }
+  });
 });

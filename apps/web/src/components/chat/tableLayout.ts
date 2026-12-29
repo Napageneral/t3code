@@ -385,6 +385,7 @@ type Terms = {
 type Plan = {
   layout: Mode;
   viewport: number;
+  chosenAt?: number;
   widths: number[];
   mobile: boolean;
   compact: boolean;
@@ -950,18 +951,25 @@ function mobileSolver(
         ? previous
         : undefined;
     const { fresh, found } = score(lane, streaming, stable);
-    if (!previous?.mobile) return fresh;
+    if (!previous?.mobile) return { ...fresh, chosenAt: lane };
+    const origin = previous.chosenAt ?? previous.viewport;
     const held = found[previous.layout];
     const upward = modes.indexOf(fresh.layout) > modes.indexOf(previous.layout);
-    if (!held) return streaming && (!upward || previous.layout === "fold") ? found.cards! : fresh;
-    if (streaming) {
-      if (!interacted && upward && fresh.J <= held.J - 0.75) return fresh;
-      if (interacted && stable?.cards && held.cards) return { ...held, cards: stable.cards };
-      return held;
+    if (!held) {
+      const next = streaming && (!upward || previous.layout === "fold") ? found.cards! : fresh;
+      return { ...next, chosenAt: lane };
     }
-    if (fresh.layout === held.layout || lane === previous.viewport) return held;
-    const back = lane + Math.sign(previous.viewport - lane) * 24;
-    return score(back, false).fresh.layout === fresh.layout ? fresh : held;
+    if (streaming) {
+      if (!interacted && upward && fresh.J <= held.J - 0.75) return { ...fresh, chosenAt: lane };
+      if (interacted && stable?.cards && held.cards)
+        return { ...held, cards: stable.cards, chosenAt: origin };
+      return { ...held, chosenAt: origin };
+    }
+    if (fresh.layout === held.layout || lane === origin) return { ...held, chosenAt: origin };
+    const back = lane + Math.sign(origin - lane) * 24;
+    return score(back, false).fresh.layout === fresh.layout
+      ? { ...fresh, chosenAt: lane }
+      : { ...held, chosenAt: origin };
   };
 }
 

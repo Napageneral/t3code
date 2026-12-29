@@ -116,18 +116,30 @@ function textMeasurer(table: HTMLTableElement): TextMeasurer {
   const mono = style.getPropertyValue("--font-mono").trim() || "monospace";
   const desktop =
     parseFloat(getComputedStyle(table.ownerDocument.documentElement).fontSize) * 0.875;
+  const bold = new Set<string>();
+  for (const el of table.querySelectorAll("td :is(strong, b)")) {
+    const cellText = el.closest("td")?.textContent.trim();
+    if (!cellText) continue;
+    bold.add(cellText);
+    for (const token of cellText.split(/\s+/)) {
+      if (token) bold.add(token);
+    }
+  }
   const cache = new Map<string, number>();
   return (text, font, size = font === "header" ? 12 : desktop) => {
     if (!ctx) return text.length * 8;
-    const key = font + size + ":" + text;
+    const isBold = font === "body" && bold.has(text);
+    const key = font + (isBold ? "b" : "") + size + ":" + text;
     const hit = cache.get(key);
     if (hit !== undefined) return hit;
     ctx.font =
-      (font === "header" || font === "title" ? "600 " : "") +
+      (isBold ? "700 " : font === "header" || font === "title" ? "600 " : "") +
       size +
       "px " +
       (font === "mono" ? mono : body);
-    const width = ctx.measureText(text).width;
+    // Match rendered `font-variant-numeric: tabular-nums` so narrow proportional "1"s never under-measure fixed tracks.
+    const measured = font !== "mono" ? text.replace(/\d/g, "0") : text;
+    const width = ctx.measureText(measured).width;
     cache.set(key, width);
     return width;
   };
@@ -284,7 +296,7 @@ function useTableLayout(children: ReactNode, streaming: boolean, raw: boolean) {
           ),
         );
       }
-      previous.current = result;
+      previous.current = streaming && result.mobile && cells.length < 3 ? undefined : result;
       wasStreaming.current = streaming;
       const toggle = result.layout === "fold" || result.layout === "cards" ? result.layout : null;
       setAdaptive(toggle);
@@ -407,7 +419,7 @@ function ResponsiveTable({
         {/* Stays within the row's px-1: the chat lane clips sideways overflow. */}
         <div className="mt-0.5 -mx-1 flex items-center justify-end gap-2 select-none">
           {cue ? (
-            <span className="me-auto ps-1 text-2xs leading-4 text-muted-foreground">{gt`${{ visible: cue.visible }} of ${{ total: cue.total }} columns · swipe`}</span>
+            <span className="chat-table-swipe-cue me-auto ps-1 text-2xs leading-4 text-muted-foreground transition-opacity">{gt`${{ visible: cue.visible }} of ${{ total: cue.total }} columns · swipe`}</span>
           ) : null}
           {adaptive ? (
             <Button type="button" variant="ghost-muted" size="compact" onClick={() => setRaw(!raw)}>

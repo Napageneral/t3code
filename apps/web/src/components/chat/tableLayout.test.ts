@@ -425,6 +425,12 @@ describe("phone layout in 18px line units", () => {
       previous = g.solve(width, width, false, { previous });
       expect(previous.layout).toBe("fold");
     }
+    // Small incremental shakes around the 343px boundary must never ratchet or flip.
+    let shaken = g.solve(331);
+    for (const width of [336, 341, 346, 351, 355, 351, 346, 341, 336, 331]) {
+      shaken = g.solve(width, width, false, { previous: shaken });
+      expect(shaken.layout).toBe("fold");
+    }
     expect(g.solve(367, 367, false, { previous }).layout).toBe("grid");
     const simple = prepareTable(settings, referenceMeasure);
     previous = simple.solve(520);
