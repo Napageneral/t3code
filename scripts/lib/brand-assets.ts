@@ -6,6 +6,7 @@ export const BRAND_ASSET_PATHS = {
   productionIconComposerProject: "assets/prod/app-icon.icon",
   productionIosIconPng: "assets/prod/black-ios-1024.png",
   productionMacIconPng: "assets/prod/black-macos-1024.png",
+  productionMacAssetCatalog: "assets/prod/black-macos-Assets.car",
   productionLinuxIconPng: "assets/prod/black-universal-1024.png",
   productionWindowsIconIco: "assets/prod/t3-black-windows.ico",
   productionWebFaviconIco: "assets/prod/t3-black-web-favicon.ico",
@@ -18,6 +19,7 @@ export const BRAND_ASSET_PATHS = {
   nightlyIconComposerProject: "assets/nightly/app-icon.icon",
   nightlyIosIconPng: "assets/nightly/nightly-ios-1024.png",
   nightlyMacIconPng: "assets/nightly/nightly-macos-1024.png",
+  nightlyMacAssetCatalog: "assets/nightly/nightly-macos-Assets.car",
   nightlyLinuxIconPng: "assets/nightly/nightly-universal-1024.png",
   nightlyWindowsIconIco: "assets/nightly/nightly-windows.ico",
   nightlyWebFaviconIco: "assets/nightly/nightly-web-favicon.ico",
@@ -36,6 +38,9 @@ export const BRAND_ASSET_PATHS = {
   developmentWebIcon192Png: "assets/dev/blueprint-web-icon-192x192.png",
   developmentWebIcon512Png: "assets/dev/blueprint-web-icon-512x512.png",
 } as const;
+
+// The name actool gives the icon inside Assets.car; CFBundleIconName must match it.
+export const MAC_ASSET_CATALOG_ICON_NAME = "app-icon";
 
 export type WebAssetBrand = "development" | "nightly" | "production";
 

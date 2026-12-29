@@ -14,6 +14,15 @@ Exporting requires Icon Composer 2 or newer on macOS. The script selects the new
 
 ## macOS exports
 
+macOS 26 and newer draw some sizes of our `.icns` on a light grey tile, so the desktop app also ships an `Assets.car` compiled from its Icon Composer project. `vp run icons:export` writes both files with `actool`, which needs Xcode 26 or newer:
+
+- `nightly/app-icon.icon` -> `nightly/nightly-macos-Assets.car`
+- `prod/app-icon.icon` -> `prod/black-macos-Assets.car`
+
+They are committed so that building the desktop app does not need Xcode 26. `actool` output differs on every run, so `vp run icons:check` does not cover them, and an export that changed no Icon Composer project should not commit them.
+
+Older macOS versions use the `.icns` built from the PNGs below.
+
 Icon Composer's command-line exporter does not expose the `macOS pre-Tahoe` preset. A plain command-line `macOS` export is full bleed and is not suitable for the desktop app, so the export script intentionally leaves the tracked macOS PNGs unchanged and prints a reminder after every run.
 
 After changing an Icon Composer project, open it in Icon Composer and export the macOS PNG with exactly these settings:

@@ -15,7 +15,11 @@ import * as Flag from "effect/cli/Flag";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { BRAND_ASSET_PATHS, DEVELOPMENT_PUBLIC_ICON_OVERRIDES } from "./lib/brand-assets.ts";
+import {
+  BRAND_ASSET_PATHS,
+  DEVELOPMENT_PUBLIC_ICON_OVERRIDES,
+  MAC_ASSET_CATALOG_ICON_NAME,
+} from "./lib/brand-assets.ts";
 import { encodePngIco, readPngDimensions, WINDOWS_ICON_SIZES } from "./lib/icon-export.ts";
 
 const DESIGN_GENERATION = 26;
@@ -152,6 +156,19 @@ export class IconExportToolResolutionError extends Schema.TaggedError<IconExport
   }
 }
 
+export class IconExportAssetCatalogError extends Schema.TaggedError<IconExportAssetCatalogError>()(
+  "IconExportAssetCatalogError",
+  {
+    sourcePath: Schema.String,
+    exitCode: Schema.Int,
+    output: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `actool failed to compile ${this.sourcePath}. Select Xcode 26 or newer with xcode-select.\n${this.output}`;
+  }
+}
+
 export class IconExportSourceMissingError extends Schema.TaggedError<IconExportSourceMissingError>()(
   "IconExportSourceMissingError",
   {
@@ -256,6 +273,17 @@ const ICON_VARIANTS = [
     },
   },
 ] as const satisfies ReadonlyArray<IconVariant>;
+
+const MAC_ASSET_CATALOGS = [
+  {
+    source: BRAND_ASSET_PATHS.nightlyIconComposerProject,
+    output: BRAND_ASSET_PATHS.nightlyMacAssetCatalog,
+  },
+  {
+    source: BRAND_ASSET_PATHS.productionIconComposerProject,
+    output: BRAND_ASSET_PATHS.productionMacAssetCatalog,
+  },
+] as const;
 
 const RepositoryRoot = Effect.service(Path.Path).pipe(
   Effect.flatMap((path) => path.fromFileUrl(new URL("..", import.meta.url))),
@@ -611,6 +639,61 @@ const renderVariant = Effect.fn("iconExport.renderVariant")(function* (
   ]);
 });
 
+const compileMacAssetCatalog = Effect.fn("iconExport.compileMacAssetCatalog")(function* (
+  repositoryRoot: string,
+  temporaryDirectory: string,
+  source: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const outputDirectory = yield* fs
+    .makeTempDirectory({ directory: temporaryDirectory, prefix: "asset-catalog-" })
+    .pipe(
+      Effect.mapError(
+        (cause) =>
+          new IconExportFileSystemError({
+            operation: "make-temp-directory",
+            path: temporaryDirectory,
+            cause,
+          }),
+      ),
+    );
+  const result = yield* runCommand("xcrun", [
+    "actool",
+    path.join(repositoryRoot, source),
+    "--compile",
+    outputDirectory,
+    "--output-format",
+    "human-readable-text",
+    "--errors",
+    "--output-partial-info-plist",
+    path.join(outputDirectory, "Info.plist"),
+    "--app-icon",
+    MAC_ASSET_CATALOG_ICON_NAME,
+    "--target-device",
+    "mac",
+    "--minimum-deployment-target",
+    "26.0",
+    "--platform",
+    "macosx",
+  ]);
+  if (result.exitCode !== 0) {
+    return yield* new IconExportAssetCatalogError({
+      sourcePath: source,
+      exitCode: result.exitCode,
+      output: `${result.stdout}${result.stderr}`.trim(),
+    });
+  }
+  const catalogPath = path.join(outputDirectory, "Assets.car");
+  return yield* fs.readFile(catalogPath).pipe(
+    Effect.map((contents) => Buffer.from(contents)),
+    Effect.mapError(
+      (cause) =>
+        new IconExportFileSystemError({ operation: "read-file", path: catalogPath, cause }),
+    ),
+  );
+});
+
 const writeAtomically = Effect.fn("iconExport.writeAtomically")(function* (
   repositoryRoot: string,
   relativePath: string,
@@ -761,6 +844,15 @@ export const exportBrandIcons = Effect.fn("exportBrandIcons")(function* (checkOn
     }
     yield* Console.log(`All ${generated.size} generated icon assets are current.`);
     return;
+  }
+
+  // actool stamps a time and random IDs into every Assets.car, so --check cannot compare them.
+  for (const { source, output } of MAC_ASSET_CATALOGS) {
+    yield* Console.log(`Compiling ${output} from ${source}...`);
+    generated.set(
+      output,
+      yield* compileMacAssetCatalog(repositoryRoot, temporaryDirectory, source),
+    );
   }
 
   yield* Effect.forEach(
