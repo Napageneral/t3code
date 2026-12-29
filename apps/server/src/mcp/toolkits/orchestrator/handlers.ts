@@ -306,17 +306,22 @@ const handlers = {
               message: moved.lastError,
             });
           }
+          const conversationNote =
+            moved.state !== "departed" && moved.conversationOnly === true
+              ? " Only the conversation moves; files stay on this machine."
+              : "";
           return {
             state: "started" as const,
             threadId,
             environmentId: moved.environmentId,
             label: moved.label,
-            message:
+            message: `${
               moved.state === "pending"
                 ? "The thread will move when its current turn ends."
                 : moved.state === "departed"
                   ? "The thread moved."
-                  : "The thread is moving.",
+                  : "The thread is moving."
+            }${conversationNote}`,
           };
         }
         if (input.threadId !== undefined && input.threadId !== scope.thread?.threadId) {

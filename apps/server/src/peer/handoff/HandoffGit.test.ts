@@ -74,16 +74,24 @@ it.effect("only plain folders and unborn repositories can leave files behind", (
     const path = yield* Path.Path;
     const service = yield* HandoffGit.HandoffGit;
     const cwd = yield* fs.makeTempDirectoryScoped();
+    const subfolder = path.join(cwd, "packages", "app");
+    yield* fs.makeDirectory(subfolder, { recursive: true });
     const inspect = service.inspectCheckout(cwd);
+    const inspectSubfolder = service.inspectCheckout(subfolder);
     assert.strictEqual(yield* inspect, "conversation_only");
+    assert.strictEqual(yield* inspectSubfolder, "conversation_only");
     yield* sh(cwd, ["init", "--quiet", "--initial-branch=main"]);
     assert.strictEqual(yield* inspect, "conversation_only");
+    assert.strictEqual(yield* inspectSubfolder, "conversation_only");
     yield* sh(cwd, ["commit", "--quiet", "--allow-empty", "-m", "initial"]);
     assert.strictEqual(yield* inspect, "packable");
+    assert.strictEqual(yield* inspectSubfolder, "packable");
     yield* fs.writeFileString(path.join(cwd, ".git", "refs", "heads", "main"), "broken");
     assert.strictEqual((yield* Effect.flip(inspect))._tag, "HandoffGitStepError");
+    assert.strictEqual((yield* Effect.flip(inspectSubfolder))._tag, "HandoffGitStepError");
     yield* fs.remove(path.join(cwd, ".git", "HEAD"));
     assert.strictEqual((yield* Effect.flip(inspect))._tag, "HandoffGitStepError");
+    assert.strictEqual((yield* Effect.flip(inspectSubfolder))._tag, "HandoffGitStepError");
     yield* fs.remove(cwd, { recursive: true });
     assert.strictEqual((yield* Effect.flip(inspect))._tag, "HandoffGitStepError");
   }).pipe(Effect.provide(layer)),

@@ -1373,7 +1373,7 @@ const make = Effect.gen(function* () {
       // Moving on over a broader link would shed the limit this thread arrived with.
       if (thread.linkOrigin !== undefined && linkOriginIsFenced(thread.linkOrigin)) {
         return yield* new ThreadHandoffError({
-          reason: "capability_denied",
+          reason: initiator === "agent" ? "capability_denied" : "refused",
           message: STILL_FENCED,
         });
       }
@@ -1399,13 +1399,13 @@ const make = Effect.gen(function* () {
       );
       if (link === undefined) {
         return yield* new ThreadHandoffError({
-          reason: "capability_denied",
+          reason: initiator === "agent" ? "capability_denied" : "refused",
           message: "That environment is not linked.",
         });
       }
       if (initiator === "agent" && (link.status !== "reachable" || link.access === "read-only")) {
         return yield* new ThreadHandoffError({
-          reason: "capability_denied",
+          reason: link.access === "read-only" ? "capability_denied" : "failed",
           message: "Direct moves require a reachable, writable link.",
         });
       }
@@ -1419,7 +1419,7 @@ const make = Effect.gen(function* () {
         scopeFor(thread),
         input.environmentId,
         thread,
-        projectHint,
+        source === "scratch" && initiator !== "agent" ? undefined : projectHint,
         source,
       );
       const continuationPrompt = request?.continuationPrompt ?? input.continuationPrompt;

@@ -916,7 +916,7 @@ it.live.each(["missing", "broken"] as const)(
         expect(JSON.stringify((yield* callHandoff(a.server, direct)).content)).toContain(
           "invalid_request",
         );
-        if (damage === "missing") yield* fs.remove(laptopRepo, { recursive: true });
+        if (damage === "missing") yield* fs.rename(laptopRepo, `${laptopRepo}.gone`);
         else yield* fs.remove(path.join(laptopRepo, ".git", "HEAD"));
         yield* Queue.offer(releases, undefined);
         yield* Fiber.join(seeding);
@@ -1018,6 +1018,24 @@ it.live(
         const refused = yield* callHandoff(a.server, { ...target, projectId: "project:box" });
         expect(JSON.stringify(refused.content)).toContain("invalid_request");
         expect(JSON.stringify(refused.content)).toContain("No project");
+        // Accepting a Move card on a No project thread ignores an agent-suggested projectId.
+        const proposed = yield* callHandoff(a.server, {
+          environmentId: box.environmentId,
+          projectId: "project:box",
+        });
+        expect(proposed.structuredContent).toMatchObject({ state: "proposed", label: "Box" });
+        const card = (yield* a.orchestrator.getThreadProjection(threadId)).turnItems.find(
+          (item) => item.type === "handoff_request",
+        );
+        if (card === undefined) return yield* Effect.die("missing card");
+        const accepted = yield* a.handoff.start({
+          threadId,
+          environmentId: box.environmentId,
+          projectId: ProjectId.make("project:box"),
+          turnItemId: card.id,
+        });
+        expect(accepted.state).toBe("pending");
+        yield* a.handoff.cancel({ threadId });
         expect((yield* callHandoff(a.server, target)).structuredContent).toMatchObject({
           state: "started",
         });
@@ -1198,7 +1216,10 @@ it.live.each([
           yield* a.settings.updateSettings({ allowAgentThreadHandoff: true });
           expect(
             (yield* callHandoff(a.server, { ...input, execute: true })).structuredContent,
-          ).toMatchObject({ state: "started" });
+          ).toMatchObject({
+            state: "started",
+            message: expect.stringContaining("Only the conversation moves"),
+          });
           yield* Deferred.succeed(release, undefined);
           yield* Fiber.join(seeding);
           yield* a.handoff.settle(threadId);
@@ -1331,6 +1352,7 @@ it.live(
         ).toContain("invalid_request");
         yield* Ref.set(b.descriptor, descriptorOf("environment:other", "Other"));
         const unreachable = yield* callHandoff(a.server, { ...target, projectId: "project:box" });
+        expect(JSON.stringify(unreachable.content)).toContain("orchestration_error");
         expect(JSON.stringify(unreachable.content)).toContain("reachable, writable link");
         yield* Ref.set(b.descriptor, box);
         const archived = ThreadId.make("thread:archived");

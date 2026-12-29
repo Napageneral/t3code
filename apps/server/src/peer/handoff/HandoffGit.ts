@@ -1358,9 +1358,13 @@ const make = Effect.gen(function* () {
       git(cwd, args, { allowNonZeroExit: true, env: { LC_ALL: "C" } });
     const inside = yield* probe(["rev-parse", "--is-inside-work-tree"]);
     if (inside.exitCode === 128 && /^fatal: not a git repository \(or any /.test(inside.stderr)) {
-      // Git also says this when a damaged .git directory no longer looks like a repo.
-      if ((yield* lstatIfExists(path.join(cwd, ".git"), "rev-parse")) === null)
-        return "conversation_only" as const;
+      // Git also says this when a damaged .git directory (here or in a parent) no longer looks like a repo.
+      let folder = path.resolve(cwd);
+      while ((yield* lstatIfExists(path.join(folder, ".git"), "rev-parse")) === null) {
+        const parent = path.dirname(folder);
+        if (parent === folder) return "conversation_only" as const;
+        folder = parent;
+      }
     }
     if (inside.exitCode !== 0 || inside.stdout.trim() !== "true") return yield* unusable;
     const head = yield* probe(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
