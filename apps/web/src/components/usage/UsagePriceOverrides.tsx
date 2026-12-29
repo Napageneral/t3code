@@ -409,7 +409,9 @@ export function UsagePriceOverrides({
                         <T>Map to</T>
                       </TableHead>
                       {USAGE_PRICE_FIELDS.map((field) => (
-                        <TableHead key={field.key}>{messages(field.label)}</TableHead>
+                        <TableHead key={field.key} data-align="right">
+                          {messages(field.label)}
+                        </TableHead>
                       ))}
                       <TableHead>
                         <Button
@@ -471,7 +473,7 @@ export function UsagePriceOverrides({
                               ) : (
                                 <span
                                   className={cn(
-                                    "block break-all",
+                                    "block wrap-break-word",
                                     row.removed && "text-muted-foreground line-through",
                                   )}
                                 >
@@ -507,7 +509,7 @@ export function UsagePriceOverrides({
                             )}
                             {row.removed ? null : alias !== "" ? (
                               <TableCell colSpan={4} className="whitespace-normal">
-                                <span className="break-all text-muted-foreground">
+                                <span className="wrap-break-word text-muted-foreground">
                                   <T>
                                     Counted as <Var>{alias}</Var>
                                   </T>
@@ -524,7 +526,7 @@ export function UsagePriceOverrides({
                                 const value =
                                   row.values[field.key] ?? (row.isNew ? "" : cell.value);
                                 return (
-                                  <TableCell key={field.key}>
+                                  <TableCell key={field.key} data-align="right">
                                     <Input
                                       size="compact"
                                       inputMode="decimal"

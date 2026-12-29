@@ -1,6 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { ProcessSignalActions } from "./ProcessSignalActions";
 import { AuthEnvironmentMaintainScope } from "@t3tools/contracts";
+import { ledgerTable } from "../ui/table";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import {
   ActivityIcon,
@@ -538,7 +539,7 @@ function ProcessActions({
   onSignal: (process: ResourceTelemetryProcess, signal: ServerProcessSignal) => void;
 }) {
   if (!canSignalProcess(process)) {
-    return <span className="text-3xs text-muted-foreground/35">-</span>;
+    return <span className="text-2xs text-muted-foreground">-</span>;
   }
   const isSignaling = signalingKeys.has(processIdentityKey(process));
   return (
@@ -577,28 +578,28 @@ function ProcessTable({
   };
 
   return (
-    <div className="border-t border-border/60">
+    <div className="@container border-t border-border/60">
       <ScrollArea
         chainVerticalScroll
         scrollFade
         hideScrollbars
         className="max-h-[min(68vh,48rem)] w-full max-w-full"
       >
-        <table className="w-full min-w-[1320px] table-fixed text-left text-xs">
+        <table className={cn(ledgerTable, "min-w-[1320px] table-fixed text-left text-xs")}>
           <colgroup>
-            <col className="w-[20%]" />
-            <col className="w-[10%]" />
+            <col className="w-[min(38cqi,16rem)]" />
+            <col />
             <col className="w-[7%]" />
             <col className="w-[8%]" />
             <col className="w-[9%]" />
             <col className="w-[9%]" />
             <col className="w-[9%]" />
-            <col className="w-[10%]" />
-            <col className="w-[8%]" />
+            <col className="w-[9%]" />
+            <col className="w-[9%]" />
             <col className="w-[6%]" />
             <col className="w-[4%]" />
           </colgroup>
-          <thead className="sticky top-0 z-10 border-b border-border/60 bg-card text-3xs uppercase tracking-widest text-muted-foreground/65">
+          <thead className="sticky top-0 z-10 bg-card text-2xs text-muted-foreground">
             <tr>
               <th className="px-4 py-2 font-semibold sm:pl-5">
                 <T>Process</T>
@@ -635,7 +636,7 @@ function ProcessTable({
               </th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-border/50">
+          <tbody>
             {visible.length === 0 ? (
               <tr>
                 <td colSpan={11} className="px-4 py-5 text-xs text-muted-foreground sm:px-5">
@@ -706,26 +707,26 @@ function HistoryProcessTable({
 }) {
   const messages = useMessages();
   return (
-    <div className="border-t border-border/60">
+    <div className="@container border-t border-border/60">
       <ScrollArea
         chainVerticalScroll
         scrollFade
         hideScrollbars
         className="max-h-[28rem] w-full max-w-full"
       >
-        <table className="w-full min-w-[1020px] table-fixed text-left text-xs">
+        <table className={cn(ledgerTable, "min-w-[1020px] table-fixed text-left text-xs")}>
           <colgroup>
-            <col className="w-[24%]" />
-            <col className="w-[11%]" />
+            <col className="w-[min(38cqi,12rem)]" />
+            <col />
             <col className="w-[10%]" />
             <col className="w-[10%]" />
             <col className="w-[11%]" />
             <col className="w-[11%]" />
             <col className="w-[11%]" />
-            <col className="w-[7%]" />
-            <col className="w-[5%]" />
+            <col className="w-[8%]" />
+            <col className="w-[8%]" />
           </colgroup>
-          <thead className="sticky top-0 z-10 border-b border-border/60 bg-card text-3xs uppercase tracking-widest text-muted-foreground/65">
+          <thead className="sticky top-0 z-10 bg-card text-2xs text-muted-foreground">
             <tr>
               <th className="px-4 py-2 font-semibold sm:pl-5">
                 <T>Process</T>
@@ -756,7 +757,7 @@ function HistoryProcessTable({
               </th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-border/50">
+          <tbody>
             {processes.length === 0 ? (
               <tr>
                 <td colSpan={9} className="px-4 py-5 text-xs text-muted-foreground sm:px-5">
@@ -812,17 +813,17 @@ function HistoryProcessTable({
 
 function AttributionTable({ entries }: { entries: ReadonlyArray<ResourceAttributionEntry> }) {
   return (
-    <div className="overflow-x-auto border-t border-border/60">
-      <table className="w-full min-w-[720px] table-fixed text-left text-xs">
+    <div className="@container overflow-x-auto border-t border-border/60">
+      <table className={cn(ledgerTable, "min-w-[720px] table-fixed text-left text-xs")}>
         <colgroup>
-          <col className="w-[22%]" />
-          <col className="w-[28%]" />
+          <col className="w-[min(38cqi,10rem)]" />
+          <col />
           <col className="w-[14%]" />
           <col className="w-[14%]" />
           <col className="w-[10%]" />
           <col className="w-[12%]" />
         </colgroup>
-        <thead className="border-b border-border/60 text-3xs uppercase tracking-widest text-muted-foreground/65">
+        <thead className="text-2xs text-muted-foreground">
           <tr>
             <th className="px-4 py-2 font-semibold sm:pl-5">
               <T>Component</T>
@@ -844,7 +845,7 @@ function AttributionTable({ entries }: { entries: ReadonlyArray<ResourceAttribut
             </th>
           </tr>
         </thead>
-        <tbody className="divide-y divide-border/50">
+        <tbody>
           {entries.length === 0 ? (
             <tr>
               <td colSpan={6} className="px-4 py-5 text-xs text-muted-foreground sm:px-5">

@@ -227,7 +227,7 @@ import { matchInlineSkills } from "@t3tools/shared/inlineSkills";
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import { splitMarkdownBlocks } from "./chat/markdownStreamBlocks";
 import { MarkdownMermaidCodeBlock } from "./chat/MarkdownMermaidCodeBlock";
-import { MarkdownTable } from "./chat/MarkdownTable";
+import { InsideMarkdownTable, MarkdownTable, tableText } from "./chat/MarkdownTable";
 import { MarkdownDetails } from "./chat/MarkdownDetails";
 import {
   authoredImageSizeStyle,
@@ -1283,6 +1283,7 @@ function MarkdownCode({
   const { cwd, imageBaseDir, inlineCodeFileLinkMetaByText, fileLinkChip } = use(
     ChatMarkdownRendererContext,
   );
+  const insideTable = use(InsideMarkdownTable);
   if (node?.properties?.dataInlineCode != null) {
     const codeText = nodeToPlainText(children);
     const fileLinkMeta =
@@ -1299,7 +1300,7 @@ function MarkdownCode({
   }
   return (
     <code {...props} className={className}>
-      {children}
+      {insideTable && typeof children === "string" ? tableText(children) : children}
     </code>
   );
 }
@@ -1379,7 +1380,9 @@ const CHAT_MARKDOWN_COMPONENTS = {
     const { skills, threadRef, environmentId } = use(ChatMarkdownRendererContext);
     return (
       <th {...props}>
-        {renderSkillInlineMarkdownChildren(children, skills, threadRef, environmentId)}
+        {renderSkillInlineMarkdownChildren(children, skills, threadRef, environmentId, (text) =>
+          tableText(text, true),
+        )}
       </th>
     );
   },
@@ -1387,7 +1390,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
     const { skills, threadRef, environmentId } = use(ChatMarkdownRendererContext);
     return (
       <td {...props}>
-        {renderSkillInlineMarkdownChildren(children, skills, threadRef, environmentId)}
+        {renderSkillInlineMarkdownChildren(children, skills, threadRef, environmentId, tableText)}
       </td>
     );
   },
@@ -1999,7 +2002,8 @@ const CHAT_MARKDOWN_COMPONENTS = {
     return <ChatMarkdownImageFallback alt={altText} copyMarkdown={copyMarkdown} kind={kind} />;
   },
   table: function MarkdownTableRenderer({ node: _node, ...props }) {
-    return <MarkdownTable {...props} />;
+    const { isStreaming } = use(ChatMarkdownRendererContext);
+    return <MarkdownTable {...props} streaming={!!isStreaming} />;
   },
   details: function MarkdownDetailsRenderer({ node: _node, children, open: detailsOpen, dir }) {
     return (

@@ -188,9 +188,14 @@ vi.mock(import("../speech/readAloud"), async () => {
 });
 
 import ChatMarkdown from "./ChatMarkdown";
+import { renderTablePng } from "./chat/tablePng";
 import { ChunkedMarkdown } from "./files/ChunkedMarkdown";
 import {
   chatMarkdownClipboardPayload,
+  serializeTableElementToMarkdown,
+  serializeTableElementToCsv,
+  serializeTableElementToHtml,
+  serializeTableElementForChat,
   serializeRenderedMarkdownFragment,
 } from "../markdown-clipboard";
 import { readAloudController } from "../speech/readAloud";
@@ -1391,4 +1396,172 @@ it("reads a list item's word from its text, not from a formula's TeX beside it",
   expect(last && readAloudSourceAt("reply", markdown, last, (last as Text).data.indexOf("x"))).toBe(
     markdown.lastIndexOf("x"),
   );
+});
+
+describe("responsive Markdown tables", () => {
+  const matrix =
+    "| Distribution hub | Monday | Tuesday | Wednesday | Thursday | Friday | Saturday | Sunday | Weekly volume | Capacity used | Open / units |\n|---|---|---|---|---|---|---|---|---|---|---|\n| North Portland | 1,262 | 1,307 | 1,428 | 1,320 | 1,397 | 864 | 828 | 8,406 | 93.4% | 594 |";
+  it("borrows only symmetric space inside the row frame, then pins the first column in a split pane", async () => {
+    setup();
+    const frame = (width: number) => (
+      <div className="messages-timeline-row-frame" style={{ width }}>
+        <div className="chat-content-lane overflow-x-clip">
+          <div className="px-1">
+            <ChatMarkdown cwd={undefined} text={matrix} />
+          </div>
+        </div>
+      </div>
+    );
+    await using screen = await render(frame(1280));
+    const table = screen.container.querySelector("table")!;
+    const viewport = table.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
+    const bounds = screen.container.firstElementChild!.getBoundingClientRect();
+    const box = viewport.getBoundingClientRect();
+    expect(box.width).toBeGreaterThan(776);
+    expect(box.left - bounds.left).toBeCloseTo(bounds.right - box.right, 0);
+    expect(box.left).toBeGreaterThanOrEqual(bounds.left);
+    expect(viewport.scrollWidth).toBe(viewport.clientWidth);
+    await screen.rerender(frame(400));
+    await vi.waitFor(() => expect(table.dataset.layout).toBe("pan"));
+    expect(viewport.clientWidth).toBeLessThanOrEqual(400);
+    expect(viewport.scrollWidth).toBeGreaterThan(viewport.clientWidth);
+    const anchor = table.rows[1]!.cells[0]!;
+    const before = anchor.getBoundingClientRect();
+    expect(before.width).toBeLessThanOrEqual(0.38 * viewport.clientWidth);
+    const right = viewport.getBoundingClientRect().right;
+    const partial = Array.from(table.rows[0]!.cells, (cell) => cell.getBoundingClientRect()).find(
+      (r) => r.right > right,
+    )!;
+    expect(right - partial.left).toBeGreaterThanOrEqual(23);
+    expect(right - partial.left).toBeLessThanOrEqual(53);
+    viewport.scrollLeft = 130;
+    await vi.waitFor(() => expect(getComputedStyle(anchor).boxShadow).not.toBe("none"));
+    expect(anchor.getBoundingClientRect().left).toBeCloseTo(before.left);
+    const png = await createImageBitmap(await renderTablePng(table));
+    expect(png.width).toBeGreaterThanOrEqual(table.offsetWidth);
+    expect(viewport.scrollLeft).toBe(130);
+    png.close();
+  });
+  it("reserves a scrollable majority even when the anchor is a long ID", async () => {
+    setup();
+    const message = matrix.replace("North Portland", "#MS-123456789012345678901234");
+    await using screen = await render(
+      <div style={{ width: 320 }}>
+        <ChatMarkdown cwd={undefined} text={message} />
+      </div>,
+    );
+    const table = screen.container.querySelector("table")!;
+    expect(table.dataset.layout).toBe("pan");
+    expect(table.rows[1]!.cells[0]!.offsetWidth).toBeLessThanOrEqual(122);
+    expect(serializeTableElementToCsv(table)).toContain("#MS-123456789012345678901234");
+  });
+  it("honors authored alignment and reserves space between metrics and text", async () => {
+    setup();
+    const text =
+      "| Service | Center | Count | State | File |\n|---|:---:|---|---|---:|\n| Search | 14 | 18.4 ms | In progress | src/app/lib/util_test.ts |";
+    await using screen = await render(
+      <div style={{ width: 736 }}>
+        <ChatMarkdown cwd={undefined} text={text} />
+      </div>,
+    );
+    const table = screen.container.querySelector("table")!;
+    for (const row of table.rows) {
+      const styles = Array.from(row.cells, (c) => getComputedStyle(c));
+      expect(styles[1]!.textAlign).toBe("center");
+      expect(styles[2]!.textAlign).toBe("right");
+      expect(styles[2]!.fontVariantNumeric).toBe("tabular-nums");
+      expect(styles[4]!.textAlign).toBe("right");
+      expect(parseFloat(styles[2]!.paddingRight) + parseFloat(styles[3]!.paddingLeft)).toBe(32);
+    }
+    expect(table.querySelector("td wbr")).not.toBeNull();
+    expect(serializeTableElementToMarkdown(table)).toContain("| --- | :---: | --- | --- | ---: |");
+    expect(serializeTableElementToMarkdown(table)).toContain("src/app/lib/util_test.ts");
+    expect(table.rows[1]!.cells[4]!.textContent).toBe("src/app/lib/util_test.ts");
+    expect(getComputedStyle(table.rows[1]!.cells[3]!).whiteSpace).toBe("nowrap");
+  });
+  it.each([
+    { layout: "fold", back: "Compact", last: "Region", value: "Northwest" },
+    {
+      layout: "cards",
+      back: "Cards",
+      last: "Notes",
+      value: "Check the next batch after the new invoices have been reconciled.",
+    },
+  ])(
+    "preserves all source fields through $layout, grid, and PNG copy",
+    async ({ layout, back, last, value }) => {
+      setup();
+      const text =
+        "| Warehouse | Fulfillment status | Orders | Cost & fees | " +
+        last +
+        " |\n| --- | --- | --- | --- | --- |\n| Portland | Ready to pack | 158 | $19,626 | " +
+        value +
+        " |";
+      await using screen = await render(
+        <div style={{ width: 320 }}>
+          <ChatMarkdown cwd={undefined} text={text} />
+        </div>,
+      );
+      const table = screen.container.querySelector("table")!;
+      const viewport = table.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
+      const payload = () => [
+        serializeTableElementToMarkdown(table),
+        serializeTableElementToCsv(table),
+        serializeTableElementToHtml(table),
+        serializeTableElementForChat(table),
+      ];
+      expect(table.dataset.layout).toBe(layout);
+      expect(viewport.scrollWidth).toBe(viewport.clientWidth);
+      const before = payload();
+      expect(before[0]).toBe(text);
+      expect(before[1]).toContain('Portland,Ready to pack,158,"$19,626",' + value);
+      const png = await createImageBitmap(await renderTablePng(table));
+      expect(table.dataset.layout).toBe(layout);
+      await userEvent.click(screen.getByRole("button", { name: "Grid" }));
+      expect(table.dataset.layout).toBe("pan");
+      expect(png.width).toBeGreaterThan(viewport.clientWidth);
+      const gridPng = await createImageBitmap(await renderTablePng(table));
+      expect([png.width, png.height]).toEqual([gridPng.width, gridPng.height]);
+      png.close();
+      gridPng.close();
+      expect(payload()).toEqual(before);
+      await userEvent.click(screen.getByRole("button", { name: back }));
+      expect(table.dataset.layout).toBe(layout);
+      expect(payload()).toEqual(before);
+    },
+  );
+  it("keeps formula, RTL, nested table and checkbox content in real cells", async () => {
+    setup();
+    settingsOverrides.mathRenderingEnabled = true;
+    const text =
+      '| Value | Formula |\n| --- | --- |\n| Mass | $x^2$ |\n\n<table dir="rtl"><thead><tr><th>שם</th><th>כמות</th></tr></thead><tbody><tr><td>א</td><td>3</td></tr></tbody></table>\n\n<table><tr><td><table><tr><td>A</td></tr></table></td><td><input type="checkbox" checked></td></tr></table>';
+    await using screen = await renderText(text);
+    const [math, rtl, outer, inner] = screen.container.querySelectorAll("table");
+    expect(math!.querySelector("[data-markdown-math]")).not.toBeNull();
+    expect(serializeTableElementToMarkdown(math!)).toContain(String.raw`\(x^2\)`);
+    expect(serializeTableElementToHtml(rtl!)).toContain('dir="rtl"');
+    expect(outer!.querySelector("input")?.checked).toBe(true);
+    expect(outer!.dataset.layout).toBeUndefined();
+    expect(inner!.dataset.layout).toBeUndefined();
+    expect(outer!.querySelector(".chat-markdown-table-container")).toBeNull();
+  });
+  it("holds the allocated track as the live reply changes, then releases it", async () => {
+    setup();
+    const message = (text: string, isStreaming: boolean) => (
+      <div style={{ width: 736 }}>
+        <ChatMarkdown
+          cwd={undefined}
+          text={"| Name | Count |\n| --- | --- |\n| " + text + " | 23 |"}
+          isStreaming={isStreaming}
+        />
+      </div>
+    );
+    await using screen = await render(message("Eagle Mountain", true));
+    const track = () => screen.container.querySelector("th")!.getBoundingClientRect().width;
+    const first = track();
+    await screen.rerender(message("Eagle", true));
+    expect(track()).toBeGreaterThanOrEqual(first);
+    await screen.rerender(message("Eagle", false));
+    expect(track()).toBeLessThan(first);
+  });
 });

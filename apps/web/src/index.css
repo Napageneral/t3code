@@ -2452,52 +2452,232 @@ code {
   }
 }
 
-/* Diagnostics-style tables: row separators only, and a scroll-fade container
-   for horizontal overflow. Cells wrap and the table fits its lane. The root
-   chat-markdown wrapping rules (overflow-wrap: anywhere) would let columns
-   shrink to single characters, so restore word-boundary wrapping: the min
-   column width is the longest word, and only wider content scrolls. */
+/* The row frame bounds the exception to the lane clip, including during a pane resize. */
+.messages-timeline-row-frame:has(> .chat-content-lane [data-breakout]) {
+  overflow-x: clip;
+  > .chat-content-lane:has([data-breakout]) {
+    overflow-x: visible;
+  }
+}
+
+.chat-table-view {
+  width: min(100%, var(--table-view, 100%));
+  [data-breakout] > & {
+    width: var(--table-view);
+    margin-inline: calc((100% - var(--table-view)) / 2);
+  }
+
+  [data-slot="scroll-area-viewport"][data-overflow-x-end]:not(:focus-visible) {
+    mask-image: linear-gradient(to right, black calc(100% - 24px), transparent);
+    &:dir(rtl) {
+      mask-image: linear-gradient(to left, black calc(100% - 24px), transparent);
+    }
+  }
+}
+
 .chat-markdown table {
-  width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   overflow-wrap: normal;
   word-break: normal;
-  /* One step under 15px prose. */
   font-size: 0.875rem;
+  width: var(--table-width, 100%);
+  --cell-pad: 12px;
+  --seam: 4px;
+  &[data-compact] {
+    --cell-pad: 8px;
+    --seam: 3px;
+  }
+  &[data-mobile] {
+    --cell-pad: 6px;
+    --seam: 2px;
+    font-size: 13px;
+  }
 }
-
-/* Top-aligned so wrapped rows share a first line, and the outer columns sit
-   flush with the surrounding prose. */
-.chat-markdown th,
-.chat-markdown td {
-  padding: 0.45rem 0.75rem;
-  text-wrap: pretty;
-  text-align: start;
-  vertical-align: top;
-}
-
-.chat-markdown :is(th, td):first-child {
-  padding-inline-start: 0;
-}
-
-.chat-markdown :is(th, td):last-child {
-  padding-inline-end: 0;
-}
-
-.chat-markdown thead th {
-  border-bottom: 1px solid color-mix(in srgb, var(--contrast-border) 60%, transparent);
-  padding-block: 0.55rem;
-  font-weight: 600;
-}
-
-.chat-markdown tbody td {
-  border-bottom: 1px solid color-mix(in srgb, var(--contrast-border) 60%, transparent);
-}
-
-/* Caps a long path, URL, or chip at 24rem; text past the cap wraps. */
 .chat-markdown :is(th, td) {
-  max-width: 24rem;
+  padding: 7px var(--cell-pad);
+  border-bottom: 1px solid color-mix(in srgb, var(--contrast-border) 60%, transparent);
+  vertical-align: top;
   overflow-wrap: break-word;
+  text-align: start;
+  &[data-align="left"],
+  &[align="left"] {
+    text-align: left;
+  }
+  &[data-align="right"],
+  &[align="right"] {
+    text-align: right;
+  }
+  &[data-align="center"],
+  &[align="center"] {
+    text-align: center;
+  }
+  &[data-align="right"]:has(+ :is([data-align="left"], [data-align="start"])) {
+    padding-inline-end: calc(var(--cell-pad) + var(--seam));
+  }
+  &[data-align="right"] + :is([data-align="left"], [data-align="start"]) {
+    padding-inline-start: calc(var(--cell-pad) + var(--seam));
+  }
+}
+.chat-markdown thead th {
+  width: var(--track, auto);
+  font-size: 12px;
+  font-weight: 600;
+  vertical-align: bottom;
+  white-space: normal;
+  text-wrap: balance;
+  line-height: 1.28;
+}
+.chat-markdown [data-mobile] thead th {
+  font-size: 11px;
+}
+.chat-markdown td:is([data-cell-type="Num"], [data-cell-type="Id"], [data-cell-type="Status"]) {
+  white-space: nowrap;
+}
+.chat-markdown
+  :is(
+    [data-col-kind="Num"],
+    [data-cell-type="Num"],
+    [data-cell-type="NumList"],
+    [data-cell-type="Id"]
+  ) {
+  font-variant-numeric: tabular-nums;
+}
+.chat-markdown td:is([data-cell-type="Id"], [data-cell-type="Code"]) {
+  font-family: var(--font-mono);
+}
+.chat-markdown td[data-cell-type="Empty"] {
+  color: var(--muted-foreground);
+}
+.chat-markdown table:not([data-layout]) :is(th, td) {
+  max-width: 24rem;
+}
+
+.chat-table-view
+  [data-has-overflow-x]
+  table:is([data-layout="pan"], [data-layout="grid"])
+  > *
+  > tr
+  > :first-child {
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 1;
+  background: var(--background);
+}
+.chat-table-view
+  [data-overflow-x-start]
+  table:is([data-layout="pan"], [data-layout="grid"])
+  > *
+  > tr
+  > :first-child {
+  box-shadow: 5px 0 8px -6px var(--muted-foreground);
+  &:dir(rtl) {
+    box-shadow: -5px 0 8px -6px var(--muted-foreground);
+  }
+}
+
+.chat-markdown
+  table[data-layout="pan"][data-mobile]
+  > *
+  > tr
+  > :first-child:not(:has([data-markdown-math])) {
+  max-width: var(--anchor-cap);
+  overflow: auto;
+}
+.chat-markdown table:is([data-layout="fold"], [data-layout="cards"]) {
+  display: block;
+  width: 100%;
+  & :is(thead, tbody) {
+    display: block;
+  }
+  & tr {
+    display: grid;
+    align-items: baseline;
+  }
+  & :is(th, td) {
+    width: auto;
+    min-width: 0;
+    border: 0;
+    padding: 0 6px;
+  }
+}
+.chat-markdown table[data-layout="fold"] {
+  & tr {
+    grid-template-columns: var(--fold-tracks);
+    padding-block: 7px;
+    border-bottom: 1px solid var(--border);
+  }
+  & thead tr {
+    align-items: end;
+  }
+  & [data-field="metric"] {
+    grid-column: var(--metric-track);
+    grid-row: 1;
+  }
+  & :is([data-field="detail"], [data-field="status"]) {
+    grid-column: 1;
+    font-size: 12px;
+    color: var(--muted-foreground);
+  }
+  & th:is([data-field="detail"], [data-field="status"]) {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+}
+.chat-markdown table[data-layout="cards"] {
+  & thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  & tr {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    row-gap: 8px;
+    padding: 10px 6px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--card);
+  }
+  & tr + tr {
+    margin-top: 8px;
+  }
+  & td {
+    grid-column: 1/-1;
+    order: 2;
+    text-align: start;
+    overflow: auto;
+    line-height: 1.45;
+  }
+  & [data-field="anchor"] {
+    font-weight: 600;
+    order: 0;
+  }
+  & tr:has([data-field="status"]) [data-field="anchor"] {
+    grid-column: span 3;
+  }
+  & [data-field="status"] {
+    grid-column: span 3;
+    order: 0;
+    text-align: end;
+    color: var(--muted-foreground);
+  }
+  & [data-field="metric"] {
+    order: 1;
+    grid-column: span var(--metric-span);
+    padding-block: 6px;
+    font-weight: 600;
+    background: color-mix(in srgb, var(--muted) 65%, transparent);
+  }
+  & td:is([data-field="metric"], [data-field="detail"])::before {
+    content: attr(data-heading);
+    display: block;
+    white-space: normal;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--muted-foreground);
+  }
 }
 
 .chat-markdown [data-markdown-math] {

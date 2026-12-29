@@ -14,6 +14,7 @@ import { ModelMentionChip } from "./ModelMentionChip";
 
 function SkillInlineText(props: {
   text: string;
+  plainText?: ((text: string) => ReactNode) | undefined;
   skills: ReadonlyArray<ServerProviderSkill>;
   threadRef: ScopedThreadRef | undefined;
   environmentId: EnvironmentId | null;
@@ -50,7 +51,7 @@ function SkillInlineText(props: {
     });
   }
   if (chips.length === 0) {
-    return <>{props.text}</>;
+    return <>{props.plainText ? props.plainText(props.text) : props.text}</>;
   }
 
   const nodes: ReactNode[] = [];
@@ -74,12 +75,14 @@ export function renderSkillInlineMarkdownChildren(
   skills: ReadonlyArray<ServerProviderSkill>,
   threadRef: ScopedThreadRef | undefined,
   environmentId: EnvironmentId | null,
+  plainText?: (text: string) => ReactNode,
 ): ReactNode {
   return Children.map(children, (child) => {
     if (typeof child === "string") {
       return (
         <SkillInlineText
           text={child}
+          plainText={plainText}
           skills={skills}
           threadRef={threadRef}
           environmentId={environmentId}
@@ -100,7 +103,13 @@ export function renderSkillInlineMarkdownChildren(
     return cloneElement(
       child,
       undefined,
-      renderSkillInlineMarkdownChildren(child.props.children, skills, threadRef, environmentId),
+      renderSkillInlineMarkdownChildren(
+        child.props.children,
+        skills,
+        threadRef,
+        environmentId,
+        plainText,
+      ),
     );
   });
 }

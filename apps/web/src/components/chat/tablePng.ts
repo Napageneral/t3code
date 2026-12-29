@@ -2,13 +2,8 @@ import { type Canvas2D, createCanvas } from "~/lib/imageCanvas";
 import { encodeCanvas } from "~/lib/imageCompression";
 import { textDirection } from "~/textDirection";
 
-/*
- * Paints a rendered table onto a canvas from the layout the browser has already computed: one
- * read pass over the table (computed styles and client rects, no DOM writes), then plain canvas
- * draws and an asynchronous PNG encode. Nothing is cloned, no styles are inlined, and nothing is
- * laid out a second time, as an SVG <foreignObject> snapshot would.
- */
-
+// Capture every rect synchronously before the first await. Mobile layouts restore
+// their presentation as soon as paintTable returns its pending encode.
 /** Space around the table, in CSS pixels, so the outer columns are not cut at the image edge. */
 const MARGIN = 16;
 const MAX_SCALE = 3;
@@ -215,6 +210,19 @@ function paintOps(
 export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
   // A detached table measures 0 x 0 and would copy an empty image over the clipboard.
   if (!table.isConnected) throw new Error("The table left the page before it was drawn.");
+  // Sticky positions and mobile row grids are presentation only. Read the original
+  // cells in normal table flow and restore the view before yielding to the browser.
+  const layout = table.dataset.layout;
+  if (!layout) return paintTable(table);
+  table.dataset.layout = "export";
+  try {
+    return paintTable(table);
+  } finally {
+    table.dataset.layout = layout;
+  }
+}
+
+async function paintTable(table: HTMLTableElement): Promise<Blob> {
   const bounds = table.getBoundingClientRect();
   const width = bounds.width + MARGIN * 2;
   const height = bounds.height + MARGIN * 2;

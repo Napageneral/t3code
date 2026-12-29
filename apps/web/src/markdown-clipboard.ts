@@ -125,7 +125,7 @@ function serializeTableCell(cell: Element): string {
 function tableSeparatorFor(headerCells: Array<Element | undefined>): string {
   const markers = headerCells.map((cell) => {
     const align =
-      (cell as HTMLElement | undefined)?.style?.textAlign ?? cell?.getAttribute("align") ?? "";
+      (cell as HTMLElement | undefined)?.style?.textAlign || cell?.getAttribute("align") || "";
     if (align === "left") return ":---";
     if (align === "center") return ":---:";
     if (align === "right") return "---:";
@@ -488,6 +488,11 @@ function serializeNode(node: Node, inTableCell = false): string {
   }
   if (node.nodeType !== Node.ELEMENT_NODE) return "";
   const element = node as Element;
+  // Layout-only wbr nodes split paths at underscores. Escape the original word
+  // as a whole so an intraword underscore stays literal in pasted Markdown.
+  if (element.hasAttribute("data-table-path")) {
+    return escapeTablePipes(escapeProse(element.textContent ?? ""), inTableCell);
+  }
   if (element.hasAttribute("data-markdown-details")) {
     return escapeTablePipes(serializeDetails(element), inTableCell);
   }
