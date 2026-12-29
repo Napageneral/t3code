@@ -1,4 +1,4 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import { OrchestratorMcpFailure, type ThreadHandoffError } from "@t3tools/contracts";
 import { OrchestratorToolkit } from "./tools.ts";
 import * as Effect from "effect/Effect";
 
@@ -7,7 +7,8 @@ import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../../peer/PeerLinks.ts";
 import * as RemoteDelegation from "../../../peer/RemoteDelegation.ts";
 import * as ThreadHandoff from "../../../peer/handoff/ThreadHandoff.ts";
-import { readCaller } from "../../threadAccess.ts";
+import * as Settings from "../../../serverSettings.ts";
+import { assertFullAccess, readCaller, unavailable } from "../../threadAccess.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as ToolFailures from "../../ToolFailures.ts";
@@ -244,32 +245,80 @@ const handlers = {
     }),
   ),
   t3_thread_handoff: McpToolAccess.writesThreads(
-    () => [],
+    (input) => (input.execute ? [input.threadId] : []),
     (input) =>
       Effect.gen(function* () {
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const handoff = yield* ThreadHandoff.ThreadHandoff;
-        // An agent only asks: the user confirms in the thread and picks the machine.
-        const proposed = yield* handoff
-          .propose(scope, {
-            environmentId: input.environmentId,
-            projectId: input.projectId,
-            continuationPrompt: input.continuationPrompt,
-          })
-          .pipe(
-            Effect.mapError(
-              (error) =>
-                new OrchestratorMcpFailure({
-                  code:
-                    error.reason === "not_found"
-                      ? "thread_not_found"
-                      : error.reason === "refused"
-                        ? "invalid_request"
-                        : "orchestration_error",
-                  message: error.message,
-                }),
-            ),
+        const failure = (error: ThreadHandoffError) =>
+          new OrchestratorMcpFailure({
+            code:
+              error.reason === "not_found"
+                ? "thread_not_found"
+                : error.reason === "failed"
+                  ? "orchestration_error"
+                  : input.execute
+                    ? "capability_denied"
+                    : "invalid_request",
+            message: error.message,
+          });
+        if (input.execute) {
+          yield* assertFullAccess(
+            yield* readCaller(),
+            "Only full-access agents can move a thread directly.",
           );
+          const settings = yield* Settings.ServerSettingsService;
+          const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
+          if (
+            current.allowAgentThreadHandoff !== true ||
+            scope.linkedEnvironments === false ||
+            scope.client?.linked === true
+          ) {
+            return yield* new OrchestratorMcpFailure({
+              code: "capability_denied",
+              message:
+                "Direct moves require allowAgentThreadHandoff and access to this environment's links.",
+            });
+          }
+          const threadId = input.threadId ?? scope.thread?.threadId;
+          if (threadId === undefined || input.environmentId === undefined) {
+            return yield* new OrchestratorMcpFailure({
+              code: "capability_denied",
+              message:
+                "A direct move requires a destination environmentId and a current or named thread.",
+            });
+          }
+          const moved = yield* handoff
+            .start(
+              {
+                threadId,
+                environmentId: input.environmentId,
+                projectId: input.projectId,
+                continuationPrompt: input.continuationPrompt,
+              },
+              "agent",
+            )
+            .pipe(Effect.mapError(failure));
+          if (moved.state === "failed") {
+            return yield* new OrchestratorMcpFailure({
+              code: "orchestration_error",
+              message: moved.lastError,
+            });
+          }
+          return {
+            state: "started" as const,
+            threadId,
+            environmentId: moved.environmentId,
+            label: moved.label,
+            message:
+              moved.state === "pending"
+                ? "The thread will move when its current turn ends."
+                : moved.state === "departed"
+                  ? "The thread moved."
+                  : "The thread is moving.",
+          };
+        }
+        const proposed = yield* handoff.propose(scope, input).pipe(Effect.mapError(failure));
         return {
           state: "proposed" as const,
           environmentId: proposed.environmentId ?? null,

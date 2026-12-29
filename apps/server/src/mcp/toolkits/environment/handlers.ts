@@ -33,6 +33,7 @@ export function preferences(settings: ServerSettings) {
     environmentName,
     defaultThreadEnvMode,
     newWorktreesStartFromOrigin,
+    allowAgentThreadHandoff,
     enableProviderUpdateChecks,
     backgroundActivity,
     sourceControlWritingStyle,
@@ -42,6 +43,7 @@ export function preferences(settings: ServerSettings) {
     environmentName,
     defaultThreadEnvMode,
     newWorktreesStartFromOrigin,
+    allowAgentThreadHandoff,
     enableProviderUpdateChecks,
     backgroundActivity: { profile: backgroundActivity.profile },
     sourceControlWritingStyle: {

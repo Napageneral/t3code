@@ -67,8 +67,8 @@ type HandoffState = OrchestrationV2ThreadHandoff["state"];
 /**
  * Moves a thread to a linked environment with its conversation and files. One copy stays
  * live: this one takes no turns while moving and only reads once moved; a failed move releases
- * it. An agent can only ask, with a card in its thread: the user accepts it and picks the
- * machine. Accepted mid-turn, it waits for the turn to end, and a message before then cancels.
+ * it. A move accepted or started by an authorized agent mid-turn waits for the turn to end.
+ * A message before then cancels it.
  */
 export class ThreadHandoff extends Context.Service<
   ThreadHandoff,
@@ -100,12 +100,16 @@ export class ThreadHandoff extends Context.Service<
      * request, and while the asking turn still runs the thread moves once it ends. Returns the
      * state the move is in.
      */
-    readonly start: (input: {
-      readonly threadId: ThreadId;
-      readonly environmentId: EnvironmentId;
-      readonly projectId?: ProjectId | undefined;
-      readonly turnItemId?: TurnItemId | undefined;
-    }) => Effect.Effect<OrchestrationV2ThreadHandoff, ThreadHandoffError>;
+    readonly start: (
+      input: {
+        readonly threadId: ThreadId;
+        readonly environmentId: EnvironmentId;
+        readonly projectId?: ProjectId | undefined;
+        readonly turnItemId?: TurnItemId | undefined;
+        readonly continuationPrompt?: string | undefined;
+      },
+      initiator?: "agent",
+    ) => Effect.Effect<OrchestrationV2ThreadHandoff, ThreadHandoffError>;
     /**
      * Declines the request `turnItemId`, cancels a move still waiting for its turn to end, or
      * clears a failed one, so its notice closes on every client.
@@ -344,6 +348,34 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  const remoteProjects = Effect.fn("ThreadHandoff.remoteProjects")(function* (
+    scope: McpInvocationContext.McpThreadInvocationScope,
+    environmentId: EnvironmentId,
+    key?: string,
+  ) {
+    const matchesById = new Map<ProjectId, ThreadHandoffProjectChoice>();
+    let cursor: number | null = 0;
+    while (cursor !== null) {
+      const page: {
+        readonly projects: ReadonlyArray<
+          ThreadHandoffProjectChoice & {
+            readonly repositoryIdentity?: { readonly canonicalKey: string } | null | undefined;
+          }
+        >;
+        readonly nextCursor: number | null;
+      } = yield* forwarding
+        .call(scope, ProjectToolkit.tools.t3_project_list, environmentId, { limit: 100, cursor })
+        .pipe(Effect.mapError(fromRemote));
+      for (const { id, title, workspaceRoot, repositoryIdentity } of page.projects) {
+        if (key === undefined || repositoryIdentity?.canonicalKey === key) {
+          matchesById.set(id, { id, title, workspaceRoot });
+        }
+      }
+      cursor = page.nextCursor;
+    }
+    return [...matchesById.values()];
+  });
+
   const inspectRemoteProject = Effect.fn("ThreadHandoff.inspectRemoteProject")(function* (
     scope: McpInvocationContext.McpThreadInvocationScope,
     environmentId: EnvironmentId,
@@ -367,27 +399,7 @@ const make = Effect.gen(function* () {
         reason: "Choose the destination project for this thread.",
       } as const;
     }
-    const matchesById = new Map<ProjectId, ThreadHandoffProjectChoice>();
-    let cursor: number | null = 0;
-    while (cursor !== null) {
-      const page: {
-        readonly projects: ReadonlyArray<
-          ThreadHandoffProjectChoice & {
-            readonly repositoryIdentity?: { readonly canonicalKey: string } | null | undefined;
-          }
-        >;
-        readonly nextCursor: number | null;
-      } = yield* forwarding
-        .call(scope, ProjectToolkit.tools.t3_project_list, environmentId, { limit: 100, cursor })
-        .pipe(Effect.mapError(fromRemote));
-      for (const { id, title, workspaceRoot, repositoryIdentity } of page.projects) {
-        if (repositoryIdentity?.canonicalKey === key) {
-          matchesById.set(id, { id, title, workspaceRoot });
-        }
-      }
-      cursor = page.nextCursor;
-    }
-    const matches = [...matchesById.values()];
+    const matches = yield* remoteProjects(scope, environmentId, key);
     if (matches.length === 1) return { projectId: matches[0]!.id, reason: null } as const;
     return {
       projectId: null,
@@ -686,11 +698,16 @@ const make = Effect.gen(function* () {
         Effect.orElseSucceed(() => undefined),
       );
       const cwd = thread.worktreePath ?? project?.workspaceRoot;
-      // The other repositories the thread works in: its task folder's worktrees, or the
-      // project's folders when it runs in the project folder itself. A retry confirming an
-      // import skips them: the attempt that sent it already found them clean.
+      // An older move may need a fresh pack even when it is confirming an import.
+      const packCheckout =
+        projectId !== undefined &&
+        cwd !== undefined &&
+        !recovery.upload &&
+        !handoff.sentBundle &&
+        (yield* git.canPack(cwd));
+      const checkFolders = packCheckout && handoff.confirmingImport !== true;
       const taskFolder =
-        projectId === undefined || thread.worktreePath === null || handoff.confirmingImport === true
+        !checkFolders || thread.worktreePath === null
           ? null
           : yield* taskFolders
               .find(thread.worktreePath)
@@ -699,24 +716,23 @@ const make = Effect.gen(function* () {
                   (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
                 ),
               );
-      const trackedFolders =
-        projectId === undefined || handoff.confirmingImport === true
-          ? []
-          : taskFolder !== null
-            ? taskFolder.repositories.map(({ worktreePath, name }) => ({
-                path: worktreePath,
-                name,
-              }))
-            : project !== undefined && cwd === project.workspaceRoot
-              ? yield* projectFolders({
-                  workspaceRoot: project.workspaceRoot,
-                  trackedFolders: project.trackedFolders ?? [],
-                }).pipe(
-                  Effect.provideService(FileSystem.FileSystem, fileSystem),
-                  Effect.provideService(Path.Path, path),
-                )
-              : [];
-      const tempDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-handoff-" }).pipe(
+      const trackedFolders = !checkFolders
+        ? []
+        : taskFolder !== null
+          ? taskFolder.repositories.map(({ worktreePath, name }) => ({
+              path: worktreePath,
+              name,
+            }))
+          : project !== undefined && cwd === project.workspaceRoot
+            ? yield* projectFolders({
+                workspaceRoot: project.workspaceRoot,
+                trackedFolders: project.trackedFolders ?? [],
+              }).pipe(
+                Effect.provideService(FileSystem.FileSystem, fileSystem),
+                Effect.provideService(Path.Path, path),
+              )
+            : [];
+      const makeTempDir = fileSystem.makeTempDirectoryScoped({ prefix: "t3-handoff-" }).pipe(
         Effect.mapError(
           (cause) =>
             new ThreadHandoffError({
@@ -759,7 +775,7 @@ const make = Effect.gen(function* () {
         const archive = yield* HandoffScratch.pack(
           project.workspaceRoot,
           thread.worktreePath,
-          tempDir,
+          yield* makeTempDir,
         ).pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
@@ -790,18 +806,17 @@ const make = Effect.gen(function* () {
         });
       }
       const packed =
-        projectId === undefined || cwd === undefined || saved || recovery.upload
+        cwd === undefined || (!packCheckout && !replaceBundle)
           ? undefined
           : yield* git
               .pack({
                 cwd,
                 handoffId: handoff.handoffId,
-                outDir: tempDir,
+                outDir: yield* makeTempDir,
                 trackedFolders,
                 extras: requested,
               })
               .pipe(
-                // A folder outside git is refused too: moving only the conversation leaves its files behind.
                 Effect.mapError(
                   (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
                 ),
@@ -1105,7 +1120,6 @@ const make = Effect.gen(function* () {
           Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot),
           Effect.orElseSucceed(() => undefined),
         ));
-      // The move would refuse it once accepted, so no destination is offered.
       const notGit = cwd !== undefined && !(yield* git.canPack(cwd));
       const scratch =
         notGit &&
@@ -1133,8 +1147,13 @@ const make = Effect.gen(function* () {
               return {
                 ...destination,
                 projectId: null,
+                projectSelectionRequired: true,
+                projectChoices: yield* remoteProjects(
+                  scopeFor(records.thread),
+                  link.environmentId,
+                ).pipe(Effect.orElseSucceed(() => [])),
                 reason:
-                  "This thread's folder is not a Git repository with a commit, so it cannot move.",
+                  "Choose the destination project for this thread (conversation only; folder is not a Git repo).",
               };
             }
             return yield* inspectRemoteProject(
@@ -1293,7 +1312,7 @@ const make = Effect.gen(function* () {
   );
 
   const start: ThreadHandoff["Service"]["start"] = Effect.fn("ThreadHandoff.start")(
-    function* (input) {
+    function* (input, initiator) {
       const records = yield* threads
         .getThreadRecords(input.threadId, ["runs"])
         .pipe(Effect.mapError(notFound));
@@ -1334,6 +1353,12 @@ const make = Effect.gen(function* () {
           message: "That environment is not linked.",
         });
       }
+      if (initiator === "agent" && (link.status !== "reachable" || link.access === "read-only")) {
+        return yield* new ThreadHandoffError({
+          reason: "refused",
+          message: "Direct moves require a reachable, writable link.",
+        });
+      }
       // The project the agent named holds only for the machine it suggested.
       const projectHint =
         input.projectId ??
@@ -1345,6 +1370,13 @@ const make = Effect.gen(function* () {
         thread,
         projectHint,
       );
+      if (initiator === "agent" && projectId === undefined && projectHint === undefined) {
+        return yield* new ThreadHandoffError({
+          reason: "project_required",
+          message: "A direct move requires a destination project.",
+        });
+      }
+      const continuationPrompt = request?.continuationPrompt ?? input.continuationPrompt;
       const handoffId = (yield* random.uuidV4()).replaceAll("-", "");
       const busy = records.runs.some((run) =>
         ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES.some((status) => status === run.status),
@@ -1354,15 +1386,12 @@ const make = Effect.gen(function* () {
         environmentId: input.environmentId,
         label: link.label,
         projectId,
-        ...(request?.continuationPrompt === undefined
-          ? {}
-          : { continuationPrompt: request.continuationPrompt }),
+        ...(continuationPrompt === undefined ? {} : { continuationPrompt }),
       };
       // Once the move starts, the server owns it even if the client stops waiting.
       return yield* Effect.gen(function* () {
         if (busy) {
-          // The agent that asked is still in its turn; anything else the user stops first.
-          if (request === undefined) {
+          if (request === undefined && initiator !== "agent") {
             return yield* new ThreadHandoffError({
               reason: "refused",
               message: "The thread is running a turn. Stop it, then move it.",
@@ -1373,7 +1402,10 @@ const make = Effect.gen(function* () {
             ...base,
             acceptedAt: DateTime.formatIso(yield* DateTime.now),
           };
-          yield* setHandoff(input.threadId, current, pending, "pending", undefined, request.id);
+          yield* setHandoff(input.threadId, current, pending, "pending", undefined, request?.id);
+          if (request === undefined) {
+            yield* closeOpenRequests(input.threadId).pipe(Effect.ignoreCause({ log: true }));
+          }
           // The turn may have ended while the other machine was asked about its projects.
           yield* settle(input.threadId);
           const settled = yield* threads

@@ -166,6 +166,23 @@ const layerEnvironment = (
   );
 };
 
+it.effect(
+  "direct thread moves default off and can be enabled and revoked through preferences",
+  () =>
+    Effect.gen(function* () {
+      const toolkit = yield* EnvironmentToolkit;
+      const settings = yield* Settings.ServerSettingsService;
+      expect((yield* settings.getSettings).allowAgentThreadHandoff).toBe(false);
+      for (const allowAgentThreadHandoff of [true, false]) {
+        const result = yield* toolkit
+          .handle("t3_environment_preferences_update", { allowAgentThreadHandoff })
+          .pipe(Stream.unwrap, Stream.runCollect);
+        expect(result.at(-1)?.result).toMatchObject({ allowAgentThreadHandoff });
+        expect((yield* settings.getSettings).allowAgentThreadHandoff).toBe(allowAgentThreadHandoff);
+      }
+    }).pipe(Effect.provide(layerEnvironment())),
+);
+
 it.effect("t3_mcp_server_update saves a secretRef as a secret and never shows it back", () => {
   const ref = SecretRef.make("secret-ref:linear");
   const clientRef = SecretRef.make("secret-ref:linear-client");

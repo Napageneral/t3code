@@ -885,14 +885,26 @@ export const OrchestratorMcpThreadImportResult = Schema.Struct({
 export type OrchestratorMcpThreadImportResult = typeof OrchestratorMcpThreadImportResult.Type;
 
 export const OrchestratorMcpThreadHandoffInput = Schema.Struct({
+  threadId: Schema.optional(
+    ThreadId.annotate({
+      description: "Local thread to move with execute=true. Defaults to this thread.",
+    }),
+  ),
+  execute: Schema.optional(
+    Schema.Boolean.annotate({
+      description:
+        "Start without a Move card. Requires full access, allowAgentThreadHandoff and a writable linked environment. Defaults to false.",
+    }),
+  ),
   environmentId: Schema.optional(
     EnvironmentId.annotate({
-      description: "Suggested machine, linked or not. Omit to let the user pick.",
+      description: "Required for direct moves. Otherwise suggest a machine or let the user pick.",
     }),
   ),
   projectId: Schema.optional(
     ProjectId.annotate({
-      description: "That environment's project; omit for the one with this thread's repository.",
+      description:
+        "Destination project. Required for a direct move without a unique repository match.",
     }),
   ),
   continuationPrompt: Schema.optional(
@@ -903,14 +915,21 @@ export const OrchestratorMcpThreadHandoffInput = Schema.Struct({
 });
 export type OrchestratorMcpThreadHandoffInput = typeof OrchestratorMcpThreadHandoffInput.Type;
 
-export const OrchestratorMcpThreadHandoffResult = Schema.Struct({
-  /** The user was asked; the thread moves only if they accept. */
-  state: Schema.Literal("proposed"),
-  /** The suggested environment, when one was named. */
-  environmentId: Schema.NullOr(EnvironmentId),
-  label: Schema.NullOr(Schema.String),
-  message: Schema.String,
-});
+export const OrchestratorMcpThreadHandoffResult = Schema.Union([
+  Schema.Struct({
+    state: Schema.Literal("proposed"),
+    environmentId: Schema.NullOr(EnvironmentId),
+    label: Schema.NullOr(Schema.String),
+    message: Schema.String,
+  }),
+  Schema.Struct({
+    state: Schema.Literal("started"),
+    threadId: ThreadId,
+    environmentId: EnvironmentId,
+    label: Schema.String,
+    message: Schema.String,
+  }),
+]);
 export type OrchestratorMcpThreadHandoffResult = typeof OrchestratorMcpThreadHandoffResult.Type;
 
 export const OrchestratorMcpEnvironmentLink = Schema.Struct({

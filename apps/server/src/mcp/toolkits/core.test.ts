@@ -117,6 +117,7 @@ const client = McpSchema.McpServerClient.of({
 });
 
 interface CoreSupportOptions {
+  readonly allowAgentThreadHandoff?: boolean;
   readonly adapterRegistry?: Layer.Layer<ProviderAdapterRegistry.ProviderAdapterRegistryV2>;
   readonly prefix?: string;
   readonly seedThreads?: ReadonlyArray<OrchestrationV2ThreadShell>;
@@ -157,6 +158,7 @@ const layerCoreSupport = (options: CoreSupportOptions = {}) => {
     ...(options.adapterRegistry ? { adapterRegistry: options.adapterRegistry } : {}),
     prefix: options.prefix ?? "t3-mcp-core-",
     name: "mcp-core",
+    ...(options.allowAgentThreadHandoff ? { settings: { allowAgentThreadHandoff: true } } : {}),
     environmentDescriptor: {
       environmentId,
       label: "Test",
@@ -213,6 +215,41 @@ const layerOrchestratorServer = (options: CoreSupportOptions = {}) =>
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
     Layer.provide(layerCoreSupport(options)),
   );
+
+it.effect.each([
+  { runtimeMode: "full-access", enabled: false, refusal: "allowAgentThreadHandoff" },
+  { runtimeMode: "auto", enabled: true, refusal: "full-access" },
+] as const)(
+  "t3_thread_handoff refuses direct moves in $runtimeMode with opt-in $enabled",
+  ({ runtimeMode, enabled, refusal }) =>
+    Effect.gen(function* () {
+      const server = yield* McpServer.McpServer;
+      const result = yield* server
+        .callTool({
+          name: "t3_thread_handoff",
+          arguments: {
+            execute: true,
+            environmentId: "environment:other",
+            projectId: "project:other",
+          },
+        })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+      expect(declaredFailure(result)).toMatchObject({
+        code: "capability_denied",
+        message: expect.stringContaining(refusal),
+      });
+    }).pipe(
+      Effect.provide(
+        layerOrchestratorServer({
+          allowAgentThreadHandoff: enabled,
+          seedThreads: [McpToolAccessTestkit.liveThreadShell(threadId, { runtimeMode })],
+        }),
+      ),
+    ),
+);
 
 it.effect("checks capability through the production registration", () =>
   Effect.gen(function* () {
