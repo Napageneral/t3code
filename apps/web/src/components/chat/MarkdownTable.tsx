@@ -64,6 +64,7 @@ export function tableText(text: string, header = false): ReactNode {
     });
   }
   const type = classifyCellZeroRegex(text);
+  if (type === "Id" && text.length >= 14) return <TableIdentifier text={text} />;
   if (type === "NumList") {
     const items = text.split("/");
     return items.map((item, index) => (
@@ -91,22 +92,41 @@ export function tableText(text: string, header = false): ReactNode {
   );
 }
 
-function textMeasurer(table: HTMLTableElement, mobile: boolean): TextMeasurer {
+function TableIdentifier({ text }: { text: string }) {
+  const { copyToClipboard, isCopied } = useCopyToClipboard();
+  const gt = useGT();
+  return (
+    <span data-table-id="">
+      <span>{text}</span>
+      <button
+        type="button"
+        className="hidden"
+        data-preview={isCopied ? text : text.slice(0, 5) + "…" + text.slice(-4)}
+        aria-label={isCopied ? gt`Copied` : gt`Copy`}
+        onClick={() => copyToClipboard(text)}
+      />
+    </span>
+  );
+}
+
+function textMeasurer(table: HTMLTableElement): TextMeasurer {
   const ctx = table.ownerDocument.createElement("canvas").getContext("2d");
   const style = getComputedStyle(table);
-  const size = parseFloat(style.fontSize);
-  const fonts = {
-    body: size + "px " + style.fontFamily,
-    mono: size + "px " + style.getPropertyValue("--font-mono").trim(),
-    header: "600 " + (mobile ? 11 : 12) + "px " + style.fontFamily,
-  };
+  const body = style.fontFamily;
+  const mono = style.getPropertyValue("--font-mono").trim() || "monospace";
+  const desktop =
+    parseFloat(getComputedStyle(table.ownerDocument.documentElement).fontSize) * 0.875;
   const cache = new Map<string, number>();
-  return (text, font) => {
+  return (text, font, size = font === "header" ? 12 : desktop) => {
     if (!ctx) return text.length * 8;
-    const key = font + text;
+    const key = font + size + ":" + text;
     const hit = cache.get(key);
     if (hit !== undefined) return hit;
-    ctx.font = fonts[font];
+    ctx.font =
+      (font === "header" || font === "title" ? "600 " : "") +
+      size +
+      "px " +
+      (font === "mono" ? mono : body);
     const width = ctx.measureText(text).width;
     cache.set(key, width);
     return width;
@@ -135,14 +155,6 @@ function measureRoom(container: HTMLElement, frame: HTMLElement | null) {
   return spine + 2 * Math.max(0, Math.floor(Math.min(left, right)) - 8);
 }
 
-type TableLayoutMode = "grid" | "fold" | "pan" | "cards";
-const LAYOUT_RANK: Record<TableLayoutMode, number> = {
-  grid: 0,
-  fold: 1,
-  pan: 2,
-  cards: 3,
-};
-
 function setTableRoles(table: HTMLTableElement, cells: HTMLTableCellElement[][]) {
   if (!table.hasAttribute("role")) table.setAttribute("role", "table");
   for (const section of [table.tHead, ...Array.from(table.tBodies)]) {
@@ -159,7 +171,7 @@ function setTableRoles(table: HTMLTableElement, cells: HTMLTableCellElement[][])
   }
 }
 
-function prepareGrid(table: HTMLTableElement, mobile: boolean, streaming: boolean) {
+function prepareGrid(table: HTMLTableElement, streaming: boolean) {
   const head = table.tHead?.rows[0];
   if (
     !head ||
@@ -173,48 +185,76 @@ function prepareGrid(table: HTMLTableElement, mobile: boolean, streaming: boolea
   if (cells.some((row) => row.length !== head.cells.length)) return;
   const headers = Array.from(head.cells, (cell) => cell.textContent.trim());
   const allRows = cells.slice(1).map((row) => row.map((cell) => cell.textContent.trim()));
-  // Exclude the trailing in-progress row while streaming so a half-written cell never flips column types.
-  const rows = streaming && allRows.length > 1 ? allRows.slice(0, -1) : allRows;
   const align = Array.from(head.cells, (cell) => cell.style.textAlign || cell.align);
-  const grid = prepareTable({ headers, rows, align }, textMeasurer(table, mobile));
-  const rich = !!table.querySelector("[data-markdown-math],img,pre,input,button");
-  const { types, metrics } = grid;
-  const status = types.indexOf("Status", 1);
+  const grid = prepareTable({ headers, rows: allRows, align }, textMeasurer(table), streaming);
+  const rich = !!table.querySelector(
+    "[data-markdown-math],img,pre,input,button:not([data-preview])",
+  );
+  const { types } = grid;
   setTableRoles(table, cells);
   for (const [r, row] of cells.entries()) {
     for (const [i, cell] of row.entries()) {
-      const metric = metrics.indexOf(i);
       cell.dataset.colKind = types[i];
       cell.dataset.align = cell.style.textAlign || cell.align || grid.align[i];
-      cell.dataset.field =
-        i === 0 ? "anchor" : metric >= 0 ? "metric" : status === i ? "status" : "detail";
       if (r > 0) {
-        cell.dataset.cellType = classifyCellZeroRegex(allRows[r - 1]![i]);
+        cell.dataset.cellType =
+          grid.categories[i]?.[r - 1] ?? classifyCellZeroRegex(allRows[r - 1]![i]);
         cell.dataset.heading = headers[i];
       }
-      if (metric >= 0) cell.style.setProperty("--metric-track", String(metric + 2));
     }
   }
+  return { grid, rich, cells };
+}
 
-  return { grid, rich, head };
+type Layout = ReturnType<ReturnType<typeof prepareTable>["solve"]>;
+
+function applyTracks(cells: HTMLTableCellElement[][], plan: Layout, canonical: Layout) {
+  const { cards, foldedColumns, bareFoldColumns, pads } = plan;
+  for (const [r, row] of cells.entries()) {
+    for (const [i, cell] of row.entries()) {
+      if (r === 0) cell.style.setProperty("--track", canonical.widths[i] + "px");
+      if (!plan.mobile) continue;
+      cell.toggleAttribute("data-fold", foldedColumns.includes(i));
+      cell.toggleAttribute(
+        "data-prefix",
+        foldedColumns.includes(i) && !bareFoldColumns.includes(i),
+      );
+      cell.toggleAttribute("data-hero", cards?.hero === i);
+      cell.toggleAttribute("data-wide", cards?.wide.includes(i) || plan.types[i] === "Prose");
+      if (pads) {
+        cell.style.setProperty("--pad-start", pads.start[i] + "px");
+        cell.style.setProperty("--pad-end", pads.end[i] + "px");
+        cell.style.setProperty("--mobile-track", plan.widths[i] + "px");
+      }
+    }
+  }
 }
 
 function useTableLayout(children: ReactNode, streaming: boolean, raw: boolean) {
   const ref = useRef<HTMLDivElement>(null);
-  const previous = useRef<{ spine: number; widths: number[]; layout: TableLayoutMode | null }>({
-    spine: 0,
-    widths: [],
-    layout: null,
-  });
+  const previous = useRef<Layout | undefined>(undefined);
+  const wasStreaming = useRef(false);
+  const interacted = useRef(false);
   const [adaptive, setAdaptive] = useState<"cards" | "fold" | null>(null);
+  const [cue, setCue] = useState<{ visible: number; total: number } | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Measure rendered Markdown and the clipping lane after each streamed block or pane resize.
   useLayoutEffect(() => {
     const container = ref.current;
     const table = container?.querySelector("table");
     if (!container || !table || children == null) return;
     const frame = timelineFrame(container);
-    let prepared: ReturnType<typeof prepareGrid>;
-    let mobile: boolean | undefined;
+    const prepared = prepareGrid(table, streaming);
+    if (!prepared) {
+      delete table.dataset.layout;
+      table.removeAttribute("data-mobile");
+      container.removeAttribute("data-breakout");
+      container.style.removeProperty("--table-view");
+      setAdaptive(null);
+      setCue(null);
+      previous.current = undefined;
+      return;
+    }
+    const { grid, rich, cells } = prepared;
     let lastSpine = 0,
       lastRoom = 0;
     function update() {
@@ -224,64 +264,45 @@ function useTableLayout(children: ReactNode, streaming: boolean, raw: boolean) {
       if (!spine || (spine === lastSpine && room === lastRoom)) return;
       lastSpine = spine;
       lastRoom = room;
-      const small = spine <= 520;
-      if (mobile !== small) {
-        mobile = small;
-        table.toggleAttribute("data-mobile", mobile);
-        prepared = prepareGrid(table, mobile, streaming);
-      }
-      if (!prepared) {
-        delete table.dataset.layout;
-        container.removeAttribute("data-breakout");
-        container.style.removeProperty("--table-view");
-        setAdaptive(null);
-        return;
-      }
-      const { grid, rich, head } = prepared;
-      const result = grid.solve(spine, room, rich);
-      let effectiveLayout: TableLayoutMode = result.layout;
-      if (streaming && previous.current.spine === spine && previous.current.layout) {
-        const held = previous.current.layout;
-        if (LAYOUT_RANK[effectiveLayout] < LAYOUT_RANK[held]) {
-          effectiveLayout = held === "fold" && !result.canFold ? "cards" : held;
-        }
-      }
-      const canSwitch =
-        effectiveLayout === "fold" || effectiveLayout === "cards" ? effectiveLayout : null;
-      setAdaptive(canSwitch);
-      const { metrics, metricWidths } = result;
-      const widths = streaming
-        ? dampStreamingWidths(
-            previous.current.spine === spine ? previous.current.widths : [],
-            result.widths,
-          )
-        : result.widths;
-      previous.current = {
-        spine,
-        widths: streaming ? widths : [],
-        layout: streaming ? effectiveLayout : null,
+      const prior = previous.current;
+      const options = {
+        previous: prior,
+        streaming: streaming || wasStreaming.current,
+        interacted: interacted.current,
       };
-      const width = widths.reduce((a, b) => a + b, 0);
-      const view = streaming
-        ? Math.min(room, Math.max(result.viewport, Math.min(width, spine)))
-        : result.viewport;
-      container.toggleAttribute("data-breakout", view > spine);
-      container.style.setProperty("--table-view", view + "px");
-      table.dataset.layout = raw && canSwitch ? result.gridLayout : effectiveLayout;
-      table.toggleAttribute("data-compact", result.compact);
-      table.style.setProperty("--table-width", width + "px");
-      table.style.setProperty("--anchor-cap", Math.min(Math.floor(spine * 0.38), 148) + "px");
-      table.style.setProperty(
-        "--fold-tracks",
-        "minmax(0, 1fr) " + metricWidths.map((w) => w + "px").join(" "),
-      );
-      table.style.setProperty(
-        "--metric-span",
-        String(metrics.length >= 3 && metrics.length % 3 === 0 ? 2 : 3),
-      );
-      for (const [i, cell] of Array.from(head.cells).entries()) {
-        cell.style.setProperty("--track", widths[i] + "px");
+      const result = grid.solve(spine, room, rich, options);
+      if (streaming && !result.mobile) {
+        result.widths = dampStreamingWidths(
+          prior && !prior.mobile ? prior.widths : [],
+          result.widths,
+        );
+        result.viewport = Math.min(
+          room,
+          Math.max(
+            result.viewport,
+            result.widths.reduce((a, b) => a + b, 0),
+          ),
+        );
       }
+      previous.current = result;
+      wasStreaming.current = streaming;
+      const toggle = result.layout === "fold" || result.layout === "cards" ? result.layout : null;
+      setAdaptive(toggle);
+      const canonical = toggle ? grid.solve(spine, room, true, options) : result;
+      const plan = raw && toggle ? canonical : result;
+      const { peek } = plan;
+      setCue(peek ? { visible: peek.fullColumns, total: peek.totalColumns } : null);
+      container.toggleAttribute("data-breakout", plan.viewport > spine);
+      container.style.setProperty("--table-view", plan.viewport + "px");
+      container.style.setProperty("--anchor-width", (plan.widths[0] ?? 0) + "px");
+      table.dataset.layout = plan.layout;
+      table.toggleAttribute("data-mobile", plan.mobile);
+      table.toggleAttribute("data-measured", !!plan.pads);
+      table.toggleAttribute("data-matrix", !!peek);
+      table.toggleAttribute("data-compact", plan.compact);
+      table.style.setProperty("--table-width", canonical.widths.reduce((a, b) => a + b, 0) + "px");
+      table.style.setProperty("--metric-span", String(6 / (plan.cards?.columns ?? 1)));
+      applyTracks(cells, plan, canonical);
     }
     update();
     // Folding changes the observed row height. Apply width changes outside the
@@ -305,7 +326,10 @@ function useTableLayout(children: ReactNode, streaming: boolean, raw: boolean) {
       if (pending) view.cancelAnimationFrame(pending);
     };
   }, [children, streaming, raw]);
-  return { ref, adaptive };
+  const freeze = () => {
+    if (streaming) interacted.current = true;
+  };
+  return { ref, adaptive, cue, freeze };
 }
 
 export function MarkdownTable(props: ComponentProps<"table"> & { streaming?: boolean }) {
@@ -321,7 +345,7 @@ function ResponsiveTable({
   ...props
 }: ComponentProps<"table"> & { streaming: boolean }) {
   const [raw, setRaw] = useState(false);
-  const { ref: containerRef, adaptive } = useTableLayout(children, streaming, raw);
+  const { ref: containerRef, adaptive, cue, freeze } = useTableLayout(children, streaming, raw);
 
   const gt = useGT();
 
@@ -368,13 +392,23 @@ function ResponsiveTable({
   return (
     <div ref={containerRef} className="chat-markdown-table-container">
       <div className="chat-table-view">
-        <ScrollArea radius="none" chainVerticalScroll observeContent className="w-full max-w-full">
+        <ScrollArea
+          onPointerDownCapture={freeze}
+          onScrollCapture={freeze}
+          radius="none"
+          chainVerticalScroll
+          observeContent
+          className="w-full max-w-full"
+        >
           <InsideMarkdownTable value={true}>
             <table {...props}>{children}</table>
           </InsideMarkdownTable>
         </ScrollArea>
         {/* Stays within the row's px-1: the chat lane clips sideways overflow. */}
         <div className="mt-0.5 -mx-1 flex items-center justify-end gap-2 select-none">
+          {cue ? (
+            <span className="me-auto ps-1 text-2xs leading-4 text-muted-foreground">{gt`${{ visible: cue.visible }} of ${{ total: cue.total }} columns · swipe`}</span>
+          ) : null}
           {adaptive ? (
             <Button type="button" variant="ghost-muted" size="compact" onClick={() => setRaw(!raw)}>
               {raw ? (adaptive === "cards" ? gt`Cards` : gt`Compact`) : gt`Grid`}

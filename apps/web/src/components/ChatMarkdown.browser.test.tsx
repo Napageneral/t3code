@@ -1434,12 +1434,15 @@ describe("responsive Markdown tables", () => {
     )!;
     expect(right - partial.left).toBeGreaterThanOrEqual(23);
     expect(right - partial.left).toBeLessThanOrEqual(53);
+    expect(screen.container.textContent).toMatch(/\d+ of 11 columns · swipe/);
+    expect(getComputedStyle(viewport).scrollSnapType).toContain("x");
     viewport.scrollLeft = 130;
     await vi.waitFor(() => expect(getComputedStyle(anchor).boxShadow).not.toBe("none"));
     expect(anchor.getBoundingClientRect().left).toBeCloseTo(before.left);
+    const snapped = viewport.scrollLeft;
     const png = await createImageBitmap(await renderTablePng(table));
     expect(png.width).toBeGreaterThanOrEqual(table.offsetWidth);
-    expect(viewport.scrollLeft).toBe(130);
+    expect(viewport.scrollLeft).toBe(snapped);
     png.close();
   });
   it("reserves a scrollable majority even when the anchor is a long ID", async () => {
@@ -1453,7 +1456,16 @@ describe("responsive Markdown tables", () => {
     const table = screen.container.querySelector("table")!;
     expect(table.dataset.layout).toBe("pan");
     expect(table.rows[1]!.cells[0]!.offsetWidth).toBeLessThanOrEqual(122);
-    expect(serializeTableElementToCsv(table)).toContain("#MS-123456789012345678901234");
+    const id = "#MS-123456789012345678901234";
+    expect(serializeTableElementToCsv(table)).toContain(id);
+    using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    const reveal = screen.getByRole("button", { name: "Copy", exact: true });
+    await reveal.click();
+    expect(write).toHaveBeenCalledWith(id);
+    await expect
+      .element(screen.getByRole("button", { name: "Copied", exact: true }))
+      .toHaveAttribute("data-preview", id);
+    expect(serializeTableElementToCsv(table)).toContain(id);
   });
   it("honors authored alignment and reserves space between metrics and text", async () => {
     setup();
@@ -1515,9 +1527,16 @@ describe("responsive Markdown tables", () => {
       expect(table.rows[1]!.getAttribute("role")).toBe("row");
       expect(table.rows[1]!.cells[0]!.getAttribute("role")).toBe("rowheader");
       if (layout === "fold") {
-        expect(getComputedStyle(table.rows[1]!.cells[1]!, "::before").content).toContain(
-          "Fulfillment status",
+        const legend = table.querySelector<HTMLTableCellElement>("thead [data-fold]")!;
+        const detail = table.rows[1]!.cells[legend.cellIndex]!;
+        expect(legend.offsetHeight).toBeGreaterThan(0);
+        expect(legend.getBoundingClientRect().left).toBeCloseTo(
+          detail.getBoundingClientRect().left,
         );
+        expect(detail.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+          table.rows[1]!.cells[0]!.getBoundingClientRect().bottom,
+        );
+        expect(getComputedStyle(detail, "::before").content).toBe("none");
       }
       expect(viewport.scrollWidth).toBe(viewport.clientWidth);
       const before = payload();
