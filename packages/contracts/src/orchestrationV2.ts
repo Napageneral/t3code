@@ -210,6 +210,8 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
     environmentId: EnvironmentId,
     label: Schema.String,
     projectId: Schema.optional(ProjectId),
+    conversationOnly: Schema.optionalKey(Schema.Boolean),
+    notifyOnFailure: Schema.optionalKey(Schema.Boolean),
     continuationPrompt: Schema.optional(Schema.String),
     /** When the user accepted, as ISO text; a message after it keeps the thread here. */
     acceptedAt: Schema.optional(Schema.String),
@@ -220,6 +222,8 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
     environmentId: EnvironmentId,
     label: Schema.String,
     projectId: Schema.optional(ProjectId),
+    conversationOnly: Schema.optionalKey(Schema.Boolean),
+    notifyOnFailure: Schema.optionalKey(Schema.Boolean),
     continuationPrompt: Schema.optional(Schema.String),
     confirmingImport: Schema.optionalKey(Schema.Literal(true)),
     sentBundle: Schema.optionalKey(OrchestrationV2ThreadHandoffBundle),
@@ -237,6 +241,7 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
     handoffId: TrimmedNonEmptyString,
     environmentId: EnvironmentId,
     label: Schema.String,
+    notifyOnFailure: Schema.optionalKey(Schema.Boolean),
     lastError: Schema.String,
   }),
 ]);

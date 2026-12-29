@@ -128,6 +128,14 @@ it("advertises instanceId as a required string wherever an agent picks a model",
   }
 });
 
+it("advertises direct moves while directing confirmation through the Move card", () => {
+  const handoff = OrchestratorToolkit.tools.t3_thread_handoff;
+  expect(handoff.description).toContain("Call this instead of asking in chat");
+  expect(advertisedJsonSchema(handoff)).toMatchObject({
+    properties: { execute: { type: "boolean" }, threadId: { type: "string" } },
+  });
+});
+
 it("advertises null for t3_queue beforeRunId, which moves a queued message to the end", () => {
   const schema = advertisedJsonSchema(ThreadToolkit.tools.t3_queue) as {
     properties: Record<string, unknown>;

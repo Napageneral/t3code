@@ -1,3 +1,4 @@
+import { handoffDescription } from "@t3tools/client-runtime/handoff-request";
 import { useAtomValue } from "@effect/atom-react";
 import { defaultHandoffTarget } from "@t3tools/client-runtime/state/peerLinks";
 import {
@@ -6,7 +7,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { useState } from "react";
 
 import { useOwnerWindow } from "~/lib/ownerWindow";
@@ -50,6 +51,7 @@ function ThreadHandoffDialog({
   readonly onClose: () => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const view = useOwnerWindow();
   const machines = useEnvironmentMachines();
   const targets = useEnvironmentQuery(
@@ -107,12 +109,7 @@ function ThreadHandoffDialog({
           <DialogTitle>
             <T>Continue on another machine</T>
           </DialogTitle>
-          <DialogDescription>
-            <T>
-              The thread moves with its conversation and its code, including commits you have not
-              pushed and uncommitted changes. This copy becomes read-only.
-            </T>
-          </DialogDescription>
+          <DialogDescription>{handoffDescription(targets.data, m)}</DialogDescription>
         </DialogHeader>
         <DialogPanel>
           {targets.data === null && targets.error === null ? (

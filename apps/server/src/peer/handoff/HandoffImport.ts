@@ -104,6 +104,7 @@ const make = Effect.gen(function* () {
   const destination: HandoffImport["Service"]["destination"] = Effect.fn(
     "HandoffImport.destination",
   )(function* (input, uploadOwner) {
+    const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
     const { scratch } = input;
     if (scratch === undefined) {
       if (input.projectId === undefined)
@@ -111,6 +112,12 @@ const make = Effect.gen(function* () {
           code: "invalid_request",
           message: "A move needs a project or a No project folder.",
         });
+      if (yield* folders.isScratchProject(input.projectId)) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "Choose a destination project other than No project.",
+        });
+      }
       return { projectId: input.projectId };
     }
     if (
@@ -125,7 +132,6 @@ const make = Effect.gen(function* () {
         message: "A No project move picks its own folder and cannot include a Git checkout.",
       });
     }
-    const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
     const unavailable = (error: ManagedProjectFolders.ScratchError) =>
       new OrchestratorMcpFailure({ code: "invalid_request", message: error.message });
     const { projectId } = yield* folders.ensureScratchProject.pipe(Effect.mapError(unavailable));

@@ -896,7 +896,14 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
       const page = yield* projects
         .listPage({ cursor: input.cursor ?? 0, limit: input.limit ?? 20 })
         .pipe(Effect.mapError(unavailable));
-      return { ...page, projects: page.projects.map(yield* withSavedProjectSettings) };
+      const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+      const root = Option.getOrUndefined(yield* folders.scratchRoot);
+      const scratch = page.projects.find((project) => project.workspaceRoot === root);
+      return {
+        ...page,
+        ...(scratch ? { scratchProjectId: scratch.id } : {}),
+        projects: page.projects.map(yield* withSavedProjectSettings),
+      };
     }),
   ),
   t3_project_read: McpToolAccess.reads((input) =>

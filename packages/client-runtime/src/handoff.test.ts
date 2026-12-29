@@ -10,6 +10,16 @@ import {
   resolvePendingHandoff,
   type HandoffTimelineRun,
 } from "./handoff.ts";
+import { handoffDescription } from "./handoffRequest.ts";
+
+it("describes a conversation-only move before choosing a machine or a project", () => {
+  expect(handoffDescription(null)).toBe("");
+  const copy = handoffDescription({ options: [{ conversationOnly: true }] });
+  expect(copy).toContain("Files stay on this machine");
+  expect(copy).not.toContain("uncommitted changes");
+  expect(handoffDescription({ conversationOnly: true, options: [] })).toBe(copy);
+  expect(handoffDescription({ options: [{}] })).toContain("uncommitted changes");
+});
 
 const from = ProviderInstanceId.make("codex_personal");
 const to = ProviderInstanceId.make("claudeAgent");

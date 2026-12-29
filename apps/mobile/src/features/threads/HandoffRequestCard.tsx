@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   HANDOFF_LINK_DEFAULT_ACCESS,
+  handoffDescription,
   handoffLinkCandidates,
   handoffRequestDisplay,
   type HandoffRequestItem,
@@ -218,7 +219,7 @@ function PendingHandoffRequest(props: {
               ? (targets.error ?? gt`Asking linked machines…`)
               : options.length === 0 && linkable.length === 0
                 ? gt`This machine has no linked machines.`
-                : gt`It moves with its conversation and its code, uncommitted changes included. This copy becomes read-only.`}
+                : handoffDescription(targets.data, m)}
         </Text>
       </View>
       {error !== null ? (

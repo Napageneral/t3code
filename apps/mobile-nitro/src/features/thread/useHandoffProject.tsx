@@ -95,7 +95,7 @@ export function useHandoffProject(
   const mayCreate = useEnvironmentScope(targetId ?? null, AuthOrchestrationOperateScope);
   const [picked, setPicked] = useState<{ environmentId: EnvironmentId; projectId: ProjectId }>();
   const synced = needsProject
-    ? projects.filter((project) => project.environmentId === targetId)
+    ? projects.filter((project) => project.environmentId === targetId && !project.isScratch)
     : [];
   const candidates =
     needsProject && projectChoices

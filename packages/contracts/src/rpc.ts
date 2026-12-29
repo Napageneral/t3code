@@ -1073,6 +1073,7 @@ const ThreadHandoffOption = Schema.Struct({
   label: Schema.String,
   projectId: Schema.NullOr(ProjectId),
   reason: Schema.NullOr(Schema.String),
+  conversationOnly: Schema.optionalKey(Schema.Boolean),
   projectSelectionRequired: Schema.optionalKey(Schema.Boolean),
   projectChoices: Schema.optionalKey(Schema.Array(ThreadHandoffProjectChoice)),
 });
@@ -1082,6 +1083,7 @@ const WsThreadHandoffOptionsRpc = Rpc.make(WS_METHODS.threadHandoffOptions, {
   payload: Schema.Struct({ threadId: ThreadId }),
   success: Schema.Struct({
     options: Schema.Array(ThreadHandoffOption),
+    conversationOnly: Schema.optionalKey(Schema.Boolean),
     scratch: Schema.optionalKey(Schema.Boolean),
   }),
   error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),

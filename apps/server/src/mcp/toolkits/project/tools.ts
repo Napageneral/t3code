@@ -60,6 +60,7 @@ const shared = {
 };
 const ProjectListTool = Tool.make("t3_project_list", {
   ...shared,
+  dependencies: [...shared.dependencies, ManagedProjectFolders.ManagedProjectFolders],
   description: "List projects. Pages can shift.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
@@ -68,6 +69,7 @@ const ProjectListTool = Tool.make("t3_project_list", {
   }),
   success: Schema.Struct({
     projects: Schema.Array(Project),
+    scratchProjectId: Schema.optionalKey(ProjectId),
     nextCursor: Schema.NullOr(NonNegativeInt),
   }),
 })

@@ -343,7 +343,7 @@ const ThreadForceStopTool = Tool.make("t3_thread_force_stop", {
 
 const ThreadHandoffTool = Tool.make("t3_thread_handoff", {
   description:
-    "Move this thread. By default the Move card handles confirmation and linking, even for an unknown machine. Use `execute` only for a requested direct move of this or a named thread. Git commits and edits move with it. Plain folders move conversation only. When leaving, stop at a safe point, put remaining work in `continuationPrompt` and end your turn.",
+    "Move this thread. Call this instead of asking in chat. By default the Move card handles confirmation and linking, even for an unknown machine. Use `execute` only for a requested direct move of this or a named thread. Git commits and edits move with it. Plain project folders and repositories without commits move only the conversation. No project moves its own folder. When leaving, stop at a safe point, put remaining work in `continuationPrompt` and end your turn.",
   parameters: OrchestratorMcpThreadHandoffInput,
   success: OrchestratorMcpThreadHandoffResult,
   failure: OrchestratorMcpFailure,

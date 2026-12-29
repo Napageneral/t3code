@@ -4,9 +4,21 @@ import {
   T3_MCP_TOOL_NAMES,
   resolveT3McpSummaryAction,
   resolveT3McpToolPresentation,
+  resolveT3McpToolDefinition,
 } from "./t3McpToolPresentation.ts";
 
 describe("resolveT3McpToolPresentation", () => {
+  it("distinguishes a started move from a request for confirmation", () => {
+    const name = "t3_thread_handoff";
+    expect(resolveT3McpToolDefinition(name, { execute: false })?.labels[2]).toBe("Asked");
+    for (const input of [{ execute: true }, { args: { execute: true } }]) {
+      expect(resolveT3McpToolDefinition(name, input)?.labels[2]).toBe("Started moving");
+      expect(resolveT3McpToolPresentation(name, input)?.displayName).toBe(
+        "Move a thread to another environment",
+      );
+    }
+  });
+
   it("recognizes every T3 tool across provider prefixes and completion suffixes", () => {
     for (const tool of T3_MCP_TOOL_NAMES) {
       const presentation = resolveT3McpToolPresentation(tool);

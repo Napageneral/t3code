@@ -1,3 +1,4 @@
+import { handoffDescription } from "@t3tools/client-runtime/handoff-request";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -102,11 +103,7 @@ export function ThreadHandoffSheet() {
       background={theme.sheet}
     >
       <Text fontSize={14} lineHeight={20} color={theme.secondary}>
-        {m(
-          msg(
-            "The thread moves with its conversation and its code, including commits you have not pushed and uncommitted changes. This copy becomes read-only.",
-          ),
-        )}
+        {handoffDescription(targetsData, m)}
       </Text>
       {outboxWaiting ? (
         <Text fontSize={14} color={theme.danger}>

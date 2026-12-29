@@ -2,6 +2,7 @@ import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   HANDOFF_LINK_DEFAULT_ACCESS,
+  handoffDescription,
   handoffLinkCandidates,
   handoffRequestDisplay,
   type HandoffRequestItem,
@@ -279,11 +280,7 @@ function PendingHandoffRequest(props: {
               ? (targetsError ?? m(msg("Asking linked machines…")))
               : options.length === 0 && linkable.length === 0
                 ? m(msg("This machine has no linked machines."))
-                : m(
-                    msg(
-                      "It moves with its conversation and its code, uncommitted changes included. This copy becomes read-only.",
-                    ),
-                  )}
+                : handoffDescription(targetsData, m)}
         </RequestNote>
       </View>
       {error !== null ? (

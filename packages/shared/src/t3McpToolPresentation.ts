@@ -130,6 +130,11 @@ const MCP_SERVER_REMOVE = tool(
   "mcp-server-remove",
 );
 
+const DIRECT_HANDOFF = tool(
+  ["Move", "Moving", "Started moving", "a thread to another environment"],
+  "thread-update",
+);
+
 const PULL_REQUEST_SEARCH = tool(
   ["Search", "Searching", "Searched", "pull requests"],
   "search-repo-prs",
@@ -583,6 +588,11 @@ export function resolveT3McpToolDefinition(
   const name = toolName == null ? null : resolveT3McpToolName(toolName);
   if (name === null || !Object.hasOwn(T3_MCP_TOOLS, name)) return null;
   const fields = asSummaryInput(input);
+  if (
+    name === "t3_thread_handoff" &&
+    (fields?.execute ?? asSummaryInput(fields?.args)?.execute) === true
+  )
+    return DIRECT_HANDOFF;
   if (name === "pull_request_list") {
     const query = fields?.query ?? asSummaryInput(fields?.args)?.query;
     if (typeof query === "string" && query.trim() !== "") return PULL_REQUEST_SEARCH;

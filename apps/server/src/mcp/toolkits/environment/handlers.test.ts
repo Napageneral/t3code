@@ -166,21 +166,28 @@ const layerEnvironment = (
   );
 };
 
-it.effect(
-  "direct thread moves default off and can be enabled and revoked through preferences",
-  () =>
-    Effect.gen(function* () {
-      const toolkit = yield* EnvironmentToolkit;
-      const settings = yield* Settings.ServerSettingsService;
-      expect((yield* settings.getSettings).allowAgentThreadHandoff).toBe(false);
-      for (const allowAgentThreadHandoff of [true, false]) {
-        const result = yield* toolkit
-          .handle("t3_environment_preferences_update", { allowAgentThreadHandoff })
-          .pipe(Stream.unwrap, Stream.runCollect);
-        expect(result.at(-1)?.result).toMatchObject({ allowAgentThreadHandoff });
-        expect((yield* settings.getSettings).allowAgentThreadHandoff).toBe(allowAgentThreadHandoff);
-      }
-    }).pipe(Effect.provide(layerEnvironment())),
+it.live("agents can read and revoke direct moves but cannot enable them", () =>
+  Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const settings = yield* Settings.ServerSettingsService;
+    expect((yield* settings.getSettings).allowAgentThreadHandoff).toBe(false);
+    const update = (allowAgentThreadHandoff: boolean) =>
+      toolkit
+        .handle("t3_environment_preferences_update", { allowAgentThreadHandoff })
+        .pipe(Stream.unwrap, Stream.runCollect);
+    expect((yield* update(true)).at(-1)?.result).toMatchObject({
+      code: "capability_denied",
+      message: expect.stringContaining("settings.json"),
+    });
+    expect((yield* settings.getSettings).allowAgentThreadHandoff).toBe(false);
+    yield* settings.updateSettings({ allowAgentThreadHandoff: true });
+    const read = yield* toolkit
+      .handle("t3_environment_read", {})
+      .pipe(Stream.unwrap, Stream.runCollect);
+    expect(read.at(-1)?.result).toMatchObject({ preferences: { allowAgentThreadHandoff: true } });
+    expect((yield* update(false)).at(-1)?.result).toMatchObject({ allowAgentThreadHandoff: false });
+    expect((yield* settings.getSettings).allowAgentThreadHandoff).toBe(false);
+  }).pipe(Effect.provide(layerEnvironment())),
 );
 
 it.effect("t3_mcp_server_update saves a secretRef as a secret and never shows it back", () => {

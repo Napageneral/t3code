@@ -904,7 +904,7 @@ export const OrchestratorMcpThreadHandoffInput = Schema.Struct({
   projectId: Schema.optional(
     ProjectId.annotate({
       description:
-        "Destination project. Required for a direct move without a unique repository match.",
+        "Omit for No project. Otherwise required for a direct move without a unique repository match.",
     }),
   ),
   continuationPrompt: Schema.optional(

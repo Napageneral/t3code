@@ -68,6 +68,27 @@ const status = (cwd: string) =>
     Effect.orDie,
   );
 
+it.effect("only plain folders and unborn repositories can leave files behind", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const service = yield* HandoffGit.HandoffGit;
+    const cwd = yield* fs.makeTempDirectoryScoped();
+    const inspect = service.inspectCheckout(cwd);
+    assert.strictEqual(yield* inspect, "conversation_only");
+    yield* sh(cwd, ["init", "--quiet", "--initial-branch=main"]);
+    assert.strictEqual(yield* inspect, "conversation_only");
+    yield* sh(cwd, ["commit", "--quiet", "--allow-empty", "-m", "initial"]);
+    assert.strictEqual(yield* inspect, "packable");
+    yield* fs.writeFileString(path.join(cwd, ".git", "refs", "heads", "main"), "broken");
+    assert.strictEqual((yield* Effect.flip(inspect))._tag, "HandoffGitStepError");
+    yield* fs.remove(path.join(cwd, ".git", "HEAD"));
+    assert.strictEqual((yield* Effect.flip(inspect))._tag, "HandoffGitStepError");
+    yield* fs.remove(cwd, { recursive: true });
+    assert.strictEqual((yield* Effect.flip(inspect))._tag, "HandoffGitStepError");
+  }).pipe(Effect.provide(layer)),
+);
+
 /** An origin with one commit on main, and the laptop's and the box's clones of it. */
 const repos = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;

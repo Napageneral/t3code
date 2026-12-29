@@ -257,7 +257,7 @@ const handlers = {
                 ? "thread_not_found"
                 : error.reason === "failed"
                   ? "orchestration_error"
-                  : input.execute
+                  : error.reason === "capability_denied"
                     ? "capability_denied"
                     : "invalid_request",
             message: error.message,
@@ -283,7 +283,7 @@ const handlers = {
           const threadId = input.threadId ?? scope.thread?.threadId;
           if (threadId === undefined || input.environmentId === undefined) {
             return yield* new OrchestratorMcpFailure({
-              code: "capability_denied",
+              code: "invalid_request",
               message:
                 "A direct move requires a destination environmentId and a current or named thread.",
             });
@@ -297,6 +297,7 @@ const handlers = {
                 continuationPrompt: input.continuationPrompt,
               },
               "agent",
+              scope.thread?.threadId,
             )
             .pipe(Effect.mapError(failure));
           if (moved.state === "failed") {
@@ -317,6 +318,12 @@ const handlers = {
                   ? "The thread moved."
                   : "The thread is moving.",
           };
+        }
+        if (input.threadId !== undefined && input.threadId !== scope.thread?.threadId) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "`threadId` requires `execute: true`; the Move card only covers this thread.",
+          });
         }
         const proposed = yield* handoff.propose(scope, input).pipe(Effect.mapError(failure));
         return {

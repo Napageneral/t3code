@@ -4,9 +4,32 @@ import type {
   AuthMcpClientAccess,
   EnvironmentId,
   OrchestrationV2TurnItem,
+  ThreadHandoffOption,
 } from "@t3tools/contracts";
 
 import type { LinkableMachine } from "./linkRequest.ts";
+
+export function handoffDescription(
+  targets: {
+    readonly conversationOnly?: boolean;
+    readonly options: ReadonlyArray<Pick<ThreadHandoffOption, "conversationOnly">>;
+  } | null,
+  resolve: M = mSource,
+) {
+  if (targets === null) return "";
+  // A card can offer to link the first machine before there are any options.
+  return targets.conversationOnly || targets.options.some((option) => option.conversationOnly)
+    ? resolve(
+        msg(
+          "Only the conversation moves. Files stay on this machine. This copy becomes read-only.",
+        ),
+      )
+    : resolve(
+        msg(
+          "The thread moves with its conversation and its code, including commits you have not pushed and uncommitted changes. This copy becomes read-only.",
+        ),
+      );
+}
 
 export type HandoffRequestItem = Extract<
   OrchestrationV2TurnItem,

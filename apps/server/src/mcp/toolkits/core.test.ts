@@ -251,6 +251,35 @@ it.effect.each([
     ),
 );
 
+it.effect("a linked full-access client cannot move a named thread directly", () =>
+  Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const linked = clientScope("full-access");
+    const result = yield* server
+      .callTool({
+        name: "t3_thread_handoff",
+        arguments: { execute: true, threadId, environmentId: "environment:other" },
+      })
+      .pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, {
+          ...linked,
+          client: { ...linked.client!, linked: true },
+        }),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    expect(declaredFailure(result)).toMatchObject({ code: "capability_denied" });
+  }).pipe(
+    Effect.provide(
+      layerOrchestratorServer({
+        allowAgentThreadHandoff: true,
+        seedThreads: [
+          McpToolAccessTestkit.liveThreadShell(threadId, { runtimeMode: "full-access" }),
+        ],
+      }),
+    ),
+  ),
+);
+
 it.effect("checks capability through the production registration", () =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
