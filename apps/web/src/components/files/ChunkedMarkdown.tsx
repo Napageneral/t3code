@@ -53,17 +53,42 @@ export function renderedMarkdownText(tree: Root, base: MarkdownLinkBase): string
     if (text) blocks.push(text);
     text = "";
   };
-  const visit = (node: Nodes, inPre: boolean, inLink = false) => {
+  const appendText = (raw: string, inPre: boolean) => {
+    if (inPre) {
+      text += raw;
+      return;
+    }
+    const value = raw.replace(/[ \t\n\r\f]+/g, " ");
+    text += text.endsWith(" ") && value.startsWith(" ") ? value.slice(1) : value;
+  };
+  const visit = (node: Nodes, inPre: boolean, inLink = false, parentTag = "") => {
     if (node.type === "text") {
-      if (inPre) text += node.value;
-      else {
-        const value = node.value.replace(/[ \t\n\r\f]+/g, " ");
-        text += text.endsWith(" ") && value.startsWith(" ") ? value.slice(1) : value;
-      }
+      appendText(node.value, inPre);
       return;
     }
     if (node.type !== "element" && node.type !== "root") return;
     const tag = node.type === "element" ? node.tagName : "";
+    if (node.type === "element" && node.properties.dataMarkdownMath !== undefined) {
+      const standaloneDisplay = node.properties.dataMarkdownMath === "display" && parentTag !== "p";
+      if (standaloneDisplay) flush();
+      const svg = node.children.find(
+        (child) => child.type === "element" && child.tagName === "svg",
+      );
+      const value =
+        typeof node.properties.dataThreadFindMath === "string"
+          ? node.properties.dataThreadFindMath
+          : svg?.type === "element" && typeof svg.properties.ariaLabel === "string"
+            ? svg.properties.ariaLabel
+            : "";
+      const parts = value.includes("\u001e") ? value.split("\u001e") : [value];
+      for (let index = 0; index < parts.length; index++) {
+        if (index > 0) flush();
+        const part = parts[index]!;
+        if (part.length > 0) appendText(part, inPre);
+      }
+      if (standaloneDisplay) flush();
+      return;
+    }
     if (tag === "svg") return;
     // Text only screen readers get, such as the footnotes heading, is not shown, so find skips it.
     const className = node.type === "element" ? node.properties.className : undefined;
@@ -82,7 +107,7 @@ export function renderedMarkdownText(tree: Root, base: MarkdownLinkBase): string
       if (isMarkdownFileLinkLabel(hastPlainTextDeep(node), normalizeMarkdownLinkHrefKey(href))) {
         text += chipLabel(meta);
       } else {
-        for (const child of node.children) visit(child, inPre, true);
+        for (const child of node.children) visit(child, inPre, true, tag);
       }
       return;
     }
@@ -96,7 +121,8 @@ export function renderedMarkdownText(tree: Root, base: MarkdownLinkBase): string
     }
     const block = THREAD_FIND_BLOCK_TAGS.has(tag);
     if (block) flush();
-    for (const child of node.children) visit(child, inPre || tag === "pre", inLink || tag === "a");
+    for (const child of node.children)
+      visit(child, inPre || tag === "pre", inLink || tag === "a", tag);
     if (block) flush();
   };
   visit(tree, false);
@@ -287,10 +313,11 @@ export function ChunkedMarkdown(props: {
     const piece = pieces[row];
     if (!piece) return "";
     if (piece.plainText !== undefined) return piece.plainText;
-    const cached = findTextByTree.get(piece.tree);
+    const tree = piece.findTree;
+    const cached = findTextByTree.get(tree);
     if (cached?.key === linkBaseKey) return cached.text;
-    const shown = renderedMarkdownText(piece.tree, linkBase);
-    findTextByTree.set(piece.tree, { key: linkBaseKey, text: shown });
+    const shown = renderedMarkdownText(tree, linkBase);
+    findTextByTree.set(tree, { key: linkBaseKey, text: shown });
     return shown;
   };
 

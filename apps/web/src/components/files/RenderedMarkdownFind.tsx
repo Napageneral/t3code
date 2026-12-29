@@ -22,6 +22,7 @@ import {
   type FindRun,
   findRunRange,
   revealFolded,
+  splitMathRange,
 } from "~/components/chat/threadFindHighlights";
 import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
@@ -57,8 +58,10 @@ interface RowMatches {
   readonly lengths: Int32Array;
   /** The index of each run's first match, then the row's match count. */
   readonly runStarts: Int32Array;
-  /** The registered ranges of the row's matches; none when there are too many. */
+  /** The registered text ranges of the row's matches; none when there are too many. */
   readonly painted: readonly Range[];
+  /** Typeset formula elements touched by the row's painted matches, once per match. */
+  readonly paintedMath: readonly HTMLElement[];
 }
 
 function matchRange(
@@ -79,7 +82,7 @@ function matchRange(
 }
 
 function indexRowMatches(row: Element, query: string): RowMatches {
-  const runs = collectFindRuns(row, true);
+  const runs = collectFindRuns(row, true, true);
   const foundLengths = runs.map((): number[] => []);
   const found = runs.map((run, index) =>
     findThreadSearchOccurrences(run.text, query, foundLengths[index]),
@@ -95,13 +98,17 @@ function indexRowMatches(row: Element, query: string): RowMatches {
     lengths.set(foundLengths[index]!, runStarts[index]!);
   }
   const painted: Range[] = [];
+  const paintedMath: HTMLElement[] = [];
   if (offsets.length <= MAX_PAINTED_PER_ROW) {
     for (let index = 0; index < offsets.length; index++) {
       const range = matchRange({ runs, offsets, lengths, runStarts }, index);
-      if (range) painted.push(range);
+      if (!range) continue;
+      const parts = splitMathRange(range);
+      painted.push(...parts.text);
+      paintedMath.push(...parts.math);
     }
   }
-  return { runs, offsets, lengths, runStarts, painted };
+  return { runs, offsets, lengths, runStarts, painted, paintedMath };
 }
 
 /** The first match whose bottom is below `top`, or the match count when there is none. */
@@ -144,7 +151,10 @@ function fileFindHighlights(doc: Document) {
 /** Scrolls every scroller around a match, such as the list and a wide code block, to show it. */
 function scrollRangeIntoView(range: Range, surface: HTMLElement) {
   for (
-    let element = range.startContainer.parentElement;
+    let element =
+      range.startContainer instanceof Element
+        ? range.startContainer
+        : range.startContainer.parentElement;
     element && element !== surface;
     element = element.parentElement
   ) {
@@ -225,20 +235,41 @@ export function RenderedMarkdownFind(props: {
     const highlights = fileFindHighlights(surface.ownerDocument);
     const rows = new Map<HTMLElement, RowMatches>();
     const reported = new Map<number, number>();
+    const mathCounts = new Map<HTMLElement, number>();
+    const activeMath = new Set<HTMLElement>();
     let active: {
       readonly row: HTMLElement;
       readonly index: number;
       readonly range: Range;
+      readonly text: readonly Range[];
+      readonly math: readonly HTMLElement[];
     } | null = null;
     let requestedRow: number | null = null;
     let frame: number | null = null;
     const rowIndex = (row: HTMLElement) => Number(row.dataset.markdownFindRow);
+    const syncMath = (element: HTMLElement) => {
+      if (activeMath.has(element)) element.dataset.fileFindMatch = "active";
+      else if (mathCounts.get(element)) element.dataset.fileFindMatch = "match";
+      else delete element.dataset.fileFindMatch;
+    };
     const clearActive = () => {
-      if (active) highlights?.active.delete(active.range);
+      if (!active) return;
+      for (const part of active.text) highlights?.active.delete(part);
+      for (const element of active.math) {
+        activeMath.delete(element);
+        syncMath(element);
+      }
       active = null;
     };
     const drop = (row: HTMLElement) => {
-      for (const range of rows.get(row)?.painted ?? []) highlights?.all.delete(range);
+      const existing = rows.get(row);
+      for (const range of existing?.painted ?? []) highlights?.all.delete(range);
+      for (const element of existing?.paintedMath ?? []) {
+        const next = (mathCounts.get(element) ?? 0) - 1;
+        if (next > 0) mathCounts.set(element, next);
+        else mathCounts.delete(element);
+        syncMath(element);
+      }
       if (active?.row === row) clearActive();
       rows.delete(row);
     };
@@ -254,8 +285,13 @@ export function RenderedMarkdownFind(props: {
         clearActive();
         const range = matchRange(matches, index);
         if (range) {
-          active = { row, index, range };
-          highlights?.active.add(range);
+          const parts = splitMathRange(range);
+          active = { row, index, range, text: parts.text, math: parts.math };
+          for (const part of parts.text) highlights?.active.add(part);
+          for (const element of parts.math) {
+            activeMath.add(element);
+            syncMath(element);
+          }
         }
       }
       if (!match) {
@@ -306,6 +342,10 @@ export function RenderedMarkdownFind(props: {
         if (!matches) {
           rows.set(row, (matches = indexRowMatches(row, query)));
           for (const range of matches.painted) highlights?.all.add(range);
+          for (const element of matches.paintedMath) {
+            mathCounts.set(element, (mathCounts.get(element) ?? 0) + 1);
+            syncMath(element);
+          }
         }
         const count = matches.offsets.length;
         const index = rowIndex(row);
@@ -343,7 +383,7 @@ export function RenderedMarkdownFind(props: {
       childList: true,
       characterData: true,
       attributes: true,
-      attributeFilter: ["hidden", "data-wrap"],
+      attributeFilter: ["hidden", "data-wrap", "data-thread-find-math"],
     });
     controller.current = { sync, firstInView };
     repaint();
@@ -351,6 +391,7 @@ export function RenderedMarkdownFind(props: {
       observer.disconnect();
       if (frame !== null) cancelAnimationFrame(frame);
       for (const row of rows.keys()) drop(row);
+      clearActive();
       controller.current = null;
     };
   }, [

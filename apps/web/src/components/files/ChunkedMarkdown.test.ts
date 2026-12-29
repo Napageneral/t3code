@@ -162,3 +162,30 @@ it("cuts inside a wrapper around the whole file, and shows one huge block as tex
   expect(wrappers.filter(({ node }) => node.properties.id !== undefined)).toHaveLength(1);
   expect(pieces.flatMap((piece) => piece.plainText ?? [])).toEqual([code.trimEnd()]);
 });
+
+it("includes typeset inline, display, and fenced math in find text without crossing display block boundaries", () => {
+  const markdown = [
+    "Energy $E = mc^2$ holds.",
+    "",
+    "$$",
+    "\\alpha + \\beta",
+    "$$",
+    "",
+    "```math",
+    "x^2 + y^2",
+    "```",
+    "",
+    "Emphasis $*a* + *b*$ normalizes.",
+  ].join("\n");
+  const pieces = markdownPieces(markdown, true);
+  const text = pieces
+    .map((piece) => renderedMarkdownText(piece.findTree, { cwd: "/repo", dir: "/repo" }))
+    .join("\0");
+
+  expect(countThreadSearchOccurrences(text, "mc^2")).toBe(1);
+  expect(countThreadSearchOccurrences(text, "Energy $E = mc^2$ holds")).toBe(1);
+  expect(countThreadSearchOccurrences(text, "\\alpha + \\beta")).toBe(1);
+  expect(countThreadSearchOccurrences(text, "x^2 + y^2")).toBe(1);
+  expect(countThreadSearchOccurrences(text, "holds. $$")).toBe(0);
+  expect(countThreadSearchOccurrences(text, "$a + b$")).toBe(1);
+});

@@ -2146,3 +2146,109 @@ it("follows a link to a heading in a separate reply in the same pop-out", async 
   expect(popoutScroll).toHaveBeenCalledOnce();
   expect(mainScroll).not.toHaveBeenCalled();
 });
+
+it("finds and highlights typeset math formulas in rendered Markdown file previews", async () => {
+  setup();
+  settingsOverrides.mathRenderingEnabled = true;
+  const markdown = [
+    "# Physics Notes",
+    "",
+    "Energy $E = mc^2$ holds in special relativity.",
+    "",
+    "$$",
+    "E = mc^2",
+    "$$",
+    "",
+    "```math",
+    "E = mc^2 + p^2",
+    "```",
+    "",
+    "Filler paragraph words. ".repeat(1200),
+    "",
+    "Far formula: $E = mc^2$.",
+  ].join("\n");
+  const pieces = markdownPieces(markdown, true);
+  expect(pieces.length).toBeGreaterThan(2);
+
+  await using screen = await render(
+    <div
+      data-preview-panel-mode="inline"
+      className="flex h-[520px] w-[760px] flex-col bg-background"
+    >
+      <ChunkedMarkdown
+        text={markdown}
+        pieces={pieces}
+        cwd="/tmp/project"
+        relativePath="physics.md"
+        threadRef={{ environmentId: EnvironmentId.make("test"), threadId: ThreadId.make("test") }}
+        workspaceMutationId={null}
+      />
+    </div>,
+  );
+
+  await expect.element(screen.getByText("Physics Notes")).toBeVisible();
+  await vi.waitFor(() =>
+    expect(screen.container.querySelectorAll("[data-markdown-math]").length).toBeGreaterThanOrEqual(
+      3,
+    ),
+  );
+
+  screen.container.querySelector<HTMLElement>("[data-file-content-focus]")!.focus();
+  await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
+  const find = screen.getByRole("searchbox", { name: "Find in file" });
+  await expect.element(find).toHaveFocus();
+  await userEvent.keyboard("mc^2");
+  await expect.element(screen.getByRole("status")).not.toHaveTextContent("Searching…");
+
+  await expect.element(screen.getByRole("status")).toHaveTextContent("1/4");
+  const formulas = () => [
+    ...screen.container.querySelectorAll<HTMLElement>("[data-markdown-math]"),
+  ];
+  await vi.waitFor(() => {
+    expect(formulas()[0]?.dataset.fileFindMatch).toBe("active");
+    expect(formulas()[1]?.dataset.fileFindMatch).toBe("match");
+    expect(formulas()[2]?.dataset.fileFindMatch).toBe("match");
+  });
+
+  // Formula-only matches tint the wrapper rather than painting ::highlight over SVG glyphs.
+  expect(CSS.highlights.get("t3-file-find")?.size ?? 0).toBe(0);
+  expect(CSS.highlights.get("t3-file-find-active")?.size ?? 0).toBe(0);
+
+  await userEvent.keyboard("{Enter}");
+  await expect.element(screen.getByRole("status")).toHaveTextContent("2/4");
+  await vi.waitFor(() => {
+    expect(formulas()[0]?.dataset.fileFindMatch).toBe("match");
+    expect(formulas()[1]?.dataset.fileFindMatch).toBe("active");
+  });
+
+  // Stepping to the last match scrolls the unmounted far piece into view and highlights its formula.
+  await userEvent.keyboard("{Enter}");
+  await expect.element(screen.getByRole("status")).toHaveTextContent("3/4");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(screen.getByRole("status")).toHaveTextContent("4/4");
+  await expect.element(screen.getByText(/Far formula:/)).toBeVisible();
+  await vi.waitFor(() =>
+    expect(
+      screen.container.querySelector<HTMLElement>(
+        '[data-markdown-math="inline"][data-file-find-match="active"]',
+      )?.dataset.threadFindMath,
+    ).toBe("$E = mc^2$"),
+  );
+
+  // A phrase crossing prose and an inline formula splits into text highlight + formula tint.
+  await find.fill("Energy $E = mc^2$ holds");
+  await expect.element(screen.getByRole("status")).toHaveTextContent("1/1");
+  await vi.waitFor(() => {
+    expect(
+      screen.container.querySelector<HTMLElement>(
+        '[data-markdown-math="inline"][data-file-find-match="active"]',
+      ),
+    ).not.toBeNull();
+    expect(CSS.highlights.get("t3-file-find-active")?.size).toBe(2);
+  });
+
+  // Closing find removes all formula match markers.
+  await userEvent.keyboard("{Escape}");
+  await expect.element(find).not.toBeInTheDocument();
+  expect(screen.container.querySelector("[data-file-find-match]")).toBeNull();
+});
