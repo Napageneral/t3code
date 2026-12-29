@@ -32,11 +32,21 @@ describe("Markdown table planning", () => {
         "($1,200)",
         "2 / 2",
         "−6%",
+        "Dec 29, 4:15 PM",
+        "~$40",
+        "<1%",
+        "₹500",
+        "US$40",
+        "12 (3%)",
         "114-3928471-8821045",
         "#MS-48219",
         "Waiting for stock",
         "12 / 24 / 48 ms",
         "East hub",
+        "Wi-Fi",
+        "read-only",
+        "and/or",
+        "e.g.",
         "src/index.ts",
         "Read this after the release goes live",
         "--",
@@ -46,10 +56,20 @@ describe("Markdown table planning", () => {
       "Num",
       "Num",
       "Num",
+      "Num",
+      "Num",
+      "Num",
+      "Num",
+      "Num",
+      "Num",
       "Id",
       "Id",
       "Status",
       "NumList",
+      "Label",
+      "Label",
+      "Label",
+      "Label",
       "Label",
       "Code",
       "Prose",
@@ -135,7 +155,44 @@ describe("Markdown table planning", () => {
     expect(prose.solve(360).layout).toBe("cards");
     expect(prose.solve(360, 360, true).layout).toBe("grid");
   });
-  it("caps a panning anchor and leaves a visible slice of another metric", () => {
+  it("protects prose columns with a 24-character floor on two-column and narrow desktop tables", () => {
+    const settings = prepareTable(
+      {
+        headers: ["Setting", "What it does"],
+        rows: [
+          [
+            "Automatic retry backoff window",
+            "Waits longer after each transient failure before trying the upstream worker again.",
+          ],
+          [
+            "Maximum concurrent sync jobs",
+            "Limits how many repository refreshes run in parallel across active workspaces.",
+          ],
+        ],
+      },
+      measure,
+    );
+    for (const width of [320, 350]) {
+      const res = settings.solve(width);
+      expect(res.widths[1]).toBeGreaterThanOrEqual(24 * 7);
+    }
+    const desktop = solveTable(
+      {
+        headers: ["File", "Problem", "Fix"],
+        rows: [
+          [
+            "apps/web/src/components/chat/MarkdownTable.tsx",
+            "Wide labels take all remaining space before descriptions",
+            "Reserve at least twenty-four characters for prose columns before allocating label slack.",
+          ],
+        ],
+      },
+      736,
+      measure,
+    );
+    expect(desktop.widths[2]).toBeGreaterThanOrEqual(24 * 7);
+  });
+  it("caps a panning anchor at min(38%, 148px) and leaves a visible slice of another metric", () => {
     const table = prepareTable(
       { ...matrix, rows: [["#MS-12345678901234567890", ...matrix.rows[0]!.slice(1)]] },
       measure,
@@ -143,7 +200,7 @@ describe("Markdown table planning", () => {
     for (const width of [320, 350, 360, 390, 430, 520]) {
       const result = table.solve(width);
       expect(result.layout).toBe("pan");
-      expect(result.widths[0]).toBeLessThanOrEqual(width * 0.38);
+      expect(result.widths[0]).toBeLessThanOrEqual(Math.min(width * 0.38, 148));
       let peek = width;
       for (const track of result.widths) {
         if (track > peek) break;

@@ -1034,7 +1034,12 @@ function UsageOverview({
             aria-label={gt`Usage breakdown by time`}
             tabIndex={0}
           >
-            <table className={cn(ledgerTable, "text-sm [&_td:first-child]:whitespace-nowrap")}>
+            <table
+              className={cn(
+                ledgerTable,
+                "[--table-surface:var(--background)] text-sm [&_td:first-child]:whitespace-nowrap",
+              )}
+            >
               <colgroup>
                 <col className="w-32" />
               </colgroup>

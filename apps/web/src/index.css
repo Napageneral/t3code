@@ -2462,15 +2462,19 @@ code {
 
 .chat-table-view {
   width: min(100%, var(--table-view, 100%));
+  --table-fade: 24px;
+  &:has(table[data-mobile]) {
+    --table-fade: 16px;
+  }
   [data-breakout] > & {
     width: var(--table-view);
     margin-inline: calc((100% - var(--table-view)) / 2);
   }
 
   [data-slot="scroll-area-viewport"][data-overflow-x-end]:not(:focus-visible) {
-    mask-image: linear-gradient(to right, black calc(100% - 24px), transparent);
+    mask-image: linear-gradient(to right, black calc(100% - var(--table-fade)), transparent);
     &:dir(rtl) {
-      mask-image: linear-gradient(to left, black calc(100% - 24px), transparent);
+      mask-image: linear-gradient(to left, black calc(100% - var(--table-fade)), transparent);
     }
   }
 }
@@ -2553,6 +2557,10 @@ code {
   max-width: 24rem;
 }
 
+.user-message-markdown {
+  --table-surface: var(--message-surface);
+}
+
 .chat-table-view
   [data-has-overflow-x]
   table:is([data-layout="pan"], [data-layout="grid"])
@@ -2562,7 +2570,7 @@ code {
   position: sticky;
   inset-inline-start: 0;
   z-index: 1;
-  background: var(--background);
+  background: var(--table-surface, var(--background));
 }
 .chat-table-view
   [data-overflow-x-start]
@@ -2618,6 +2626,10 @@ code {
     grid-column: 1;
     font-size: 12px;
     color: var(--muted-foreground);
+  }
+  & td:is([data-field="detail"], [data-field="status"])::before {
+    content: attr(data-heading) ": ";
+    font-weight: 500;
   }
   & th:is([data-field="detail"], [data-field="status"]) {
     position: absolute;

@@ -131,7 +131,23 @@ export function classifyCellZeroRegex(value: Value): CellType {
   if (empty.has(s)) return "Empty";
   if (statuses.has(s)) return "Status";
   // Unwrap accounting parenthesized negatives like (1,234.56) or ($640)
-  const core = s.length > 2 && s.startsWith("(") && s.endsWith(")") ? s.slice(1, -1).trim() : s;
+  let core = s.length > 2 && s.startsWith("(") && s.endsWith(")") ? s.slice(1, -1).trim() : s;
+  // Unwrap leading comparison/approximation markers and ISO currency prefixes (e.g. ~$40, <1%, US$40)
+  core = core.replace(/^(?:<=|>=|[~<>≤≥≈])\s*/, "").replace(/^(?:us|ca|au|nz|hk|sg)\$/, "$");
+  // Recognize compact value + parenthesized delta/share pairs like "12 (3%)" or "18 (+4%)"
+  const parenStart = core.indexOf(" (");
+  if (parenStart > 0 && core.endsWith(")")) {
+    const head = core.slice(0, parenStart).trim();
+    const tail = core.slice(parenStart + 2, -1).trim();
+    if (
+      head &&
+      tail &&
+      classifyCellZeroRegex(head) === "Num" &&
+      classifyCellZeroRegex(tail) === "Num"
+    ) {
+      return "Num";
+    }
+  }
   let digits = 0,
     runs = 0,
     words = 0,
@@ -151,8 +167,8 @@ export function classifyCellZeroRegex(value: Value): CellType {
       digits++;
       if (!inNumber) runs++;
     } else if (ch >= "a" && ch <= "z") {
-      if (letters.length < 10) letters += ch;
-    } else if (!space && !"$£€%,.+−-/:".includes(ch)) numeric = false;
+      if (letters.length < 12) letters += ch;
+    } else if (!space && !"$£€₹¥%,.+−-/:".includes(ch)) numeric = false;
     if (!space && !inWord) words++;
     if (space && words === 1 && !first) first = core.slice(0, i);
     if (ch === "/") slashes++;
@@ -165,30 +181,34 @@ export function classifyCellZeroRegex(value: Value): CellType {
     // US locale date + clock timestamp: "12/28/2026, 4:15:00 PM" or ISO/clock times
     if (core.includes(":") && digits >= 3 && ["", "am", "pm", "t", "tz"].includes(letters))
       return "Num";
+    // Month-abbreviated date + clock timestamp: "Dec 29, 4:15 PM" or "Dec 29, 2026 4:15 PM"
+    if (
+      months.has(first) &&
+      core.includes(":") &&
+      digits >= 3 &&
+      ["", "am", "pm"].includes(letters.slice(first.length))
+    )
+      return "Num";
     if (slashes >= 2 && runs >= 3 && letters.length <= 4) {
       return slashes === 2 && words === 1 && !letters && core.length <= 10 ? "Num" : "NumList";
     }
-    if (months.has(first) && words === 3 && digits >= 5) return "Num";
+    if (months.has(first) && words === 3 && digits >= 5 && letters === first) return "Num";
     if (dashes === 2 && digits === 8 && core[4] === "-" && core[7] === "-") return "Num";
-    const opaque = digits >= 10 && !Array.from(",.$£€%/").some((c) => core.includes(c));
+    const opaque = digits >= 10 && !Array.from(",.$£€₹¥%/").some((c) => core.includes(c));
     if (!opaque && dashes < 2 && units.has(letters) && !core.includes(":")) return "Num";
   }
   if (words === 1) {
-    if (
-      slashes ||
-      (s.includes("_") && !digits) ||
-      s.includes(":") ||
-      (s.includes(".") && !s.includes("@"))
-    )
-      return "Code";
-    if (
-      s.includes("#") ||
-      s.includes("_") ||
-      (dashes && digits) ||
-      digits >= 10 ||
-      (!s.includes("@") && s.length <= 16 && dashes > 0)
-    )
-      return "Id";
+    const pathSlash =
+      slashes >= 2 ||
+      (slashes === 1 &&
+        (s.includes(".") ||
+          s.includes("_") ||
+          s.startsWith("/") ||
+          s.startsWith(".") ||
+          digits > 0));
+    const dottedCode = s.includes(".") && !s.includes("@") && !s.endsWith(".");
+    if (pathSlash || (s.includes("_") && !digits) || s.includes(":") || dottedCode) return "Code";
+    if (s.includes("#") || s.includes("_") || (dashes && digits) || digits >= 10) return "Id";
   }
   if (words === 2 && s.includes("#") && digits && s.length <= 14) return "Id";
   return sentence || words > 5 || s.length > 42 ? "Prose" : "Label";
@@ -275,6 +295,10 @@ function columnSizes(header: string, cells: string[], type: CellType, measure: T
     })
     .sort((a, b) => a - b);
   const p85 = widths[Math.floor((widths.length - 1) * 0.85)] ?? 0;
+  // Reserve a readable ~24-character floor for prose so wide labels cannot crush descriptions into tall towers.
+  if (type === "Prose") {
+    minimum = Math.max(minimum, Math.min(widths.at(-1) ?? 0, measure("0".repeat(24), "body")));
+  }
   const preferred = type === "Prose" ? Math.min(384, Math.max(180, p85)) : (widths.at(-1) ?? 0);
   return {
     min: Math.ceil(minimum) + 2,
@@ -326,7 +350,7 @@ function allocate(min: number[], ideal: number[], types: CellType[], budget: num
 }
 
 function pan(widths: number[], width: number) {
-  widths[0] = Math.min(widths[0]!, Math.floor(width * 0.38));
+  widths[0] = Math.min(widths[0]!, Math.min(Math.floor(width * 0.38), 148));
   // Show part of the following column instead of ending on an invisible seam.
   let end = 1,
     space = width - widths[0]!;
@@ -416,6 +440,7 @@ export function prepareTable(spec: TableSpec, measure: TextMeasurer) {
     return {
       layout,
       gridLayout: width > target ? "pan" : "grid",
+      canFold: fold,
       widths,
       viewport: target,
       types,

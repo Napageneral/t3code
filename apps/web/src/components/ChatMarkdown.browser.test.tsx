@@ -1511,6 +1511,14 @@ describe("responsive Markdown tables", () => {
         serializeTableElementForChat(table),
       ];
       expect(table.dataset.layout).toBe(layout);
+      expect(table.getAttribute("role")).toBe("table");
+      expect(table.rows[1]!.getAttribute("role")).toBe("row");
+      expect(table.rows[1]!.cells[0]!.getAttribute("role")).toBe("rowheader");
+      if (layout === "fold") {
+        expect(getComputedStyle(table.rows[1]!.cells[1]!, "::before").content).toContain(
+          "Fulfillment status",
+        );
+      }
       expect(viewport.scrollWidth).toBe(viewport.clientWidth);
       const before = payload();
       expect(before[0]).toBe(text);
@@ -1563,5 +1571,31 @@ describe("responsive Markdown tables", () => {
     expect(track()).toBeGreaterThanOrEqual(first);
     await screen.rerender(message("Eagle", false));
     expect(track()).toBeLessThan(first);
+  });
+  it("never reverses mobile layout rank while rows stream in at phone width", async () => {
+    setup();
+    const rank = { grid: 0, fold: 1, pan: 2, cards: 3 } as const;
+    const renderAt = (body: string) => (
+      <div style={{ width: 350 }}>
+        <ChatMarkdown
+          cwd={undefined}
+          text={"| Service | State | Notes |\n| --- | --- | --- |\n" + body}
+          isStreaming={true}
+        />
+      </div>
+    );
+    const steps = [
+      "| API | Ready | Short |",
+      "| API | Ready | Wait for the invoice reconciliation job to settle before switching traffic. |\n| Jobs | Pending | In",
+      "| API | Ready | Wait for the invoice reconciliation job to settle before switching traffic. |\n| Jobs | Pending | OK |\n| Web | Ready | OK |",
+    ];
+    await using screen = await render(renderAt(steps[0]!));
+    let maxRank = -1;
+    for (const step of steps) {
+      await screen.rerender(renderAt(step));
+      const layout = screen.container.querySelector("table")!.dataset.layout as keyof typeof rank;
+      expect(rank[layout]).toBeGreaterThanOrEqual(maxRank);
+      maxRank = Math.max(maxRank, rank[layout]);
+    }
   });
 });

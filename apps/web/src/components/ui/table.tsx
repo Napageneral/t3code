@@ -5,7 +5,7 @@ import { cn } from "~/lib/utils";
 export const ledgerTable = cn(
   "w-full border-separate border-spacing-0 tabular-nums [&_th]:align-bottom [&_th]:leading-tight [&_th]:whitespace-normal [&_th]:text-balance",
   "[&_tr:not(:last-child)>td]:border-b [&_tr:not(:last-child)>td]:border-border/50 [&_th]:border-b",
-  "[&_tr>:first-child:not(:only-child)]:sticky [&_tr>:first-child:not(:only-child)]:start-0 [&_tr>:first-child:not(:only-child)]:z-1 [&_tr>:first-child:not(:only-child)]:bg-card",
+  "[&_tr>:first-child:not(:only-child)]:sticky [&_tr>:first-child:not(:only-child)]:start-0 [&_tr>:first-child:not(:only-child)]:z-1 [&_tr>:first-child:not(:only-child)]:bg-(--table-surface,var(--card))",
   "[&_td.text-right]:whitespace-nowrap in-data-overflow-x-start:[&_tr>:first-child:not(:only-child)]:shadow-md",
   "[&_[data-align=right]:has(+[data-align=left])]:pe-[11px] [&_[data-align=right]+[data-align=left]]:ps-[11px]",
 );
