@@ -10870,9 +10870,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       { concurrency: "unbounded" },
     );
     const checkoutWorkers = configuredCheckoutWorkers ?? defaultCheckoutWorkers(hostPlatform);
-    // The cache clones a full checkout, so a sparse worktree uses Git's own checkout.
-    const fastCheckout =
-      checkoutCache !== undefined && options?.fastCheckout === true && sparsePatterns === null;
+    const fastCheckout = checkoutCache !== undefined && options?.fastCheckout === true;
     const cacheGeneration = fastCheckout ? yield* checkoutCache.currentGeneration : 0;
     // Each is set inside the uninterruptible step it records: a pending cancel surfaces as it ends,
     // so the cleanup below never deletes a branch this call did not create.
@@ -10971,6 +10969,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                   ).pipe(Effect.ignore),
                 ),
               );
+        const stockFullCheckout = stockCheckout.pipe(Effect.andThen(sparseCheckout));
         yield* (
           fastCheckout
             ? checkoutCache
@@ -10980,14 +10979,29 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                   refName: checkoutRef,
                   checkoutWorkers,
                   lockReason,
+                  sparsePatterns,
+                  setSparseCheckout:
+                    sparsePatterns === null
+                      ? undefined
+                      : () =>
+                          runGit(
+                            "GitVcsDriver.createWorktree.sparseCheckout",
+                            worktreePath,
+                            ["sparse-checkout", "set", "--no-cone", "--stdin"],
+                            { stdin: sparsePatterns, writesSharedConfig: true },
+                          ).pipe(Effect.asVoid),
                 })
-                .pipe(Effect.flatMap((cloned) => (cloned ? Effect.void : stockCheckout)))
-            : stockCheckout
+                .pipe(Effect.flatMap((cloned) => (cloned ? Effect.void : stockFullCheckout)))
+            : stockFullCheckout
         ).pipe(
-          Effect.andThen(sparseCheckout),
           Effect.andThen(
             fastCheckout
-              ? checkoutCache.schedule(worktreePath, cacheGeneration, checkoutWorkers)
+              ? checkoutCache.schedule(
+                  worktreePath,
+                  cacheGeneration,
+                  checkoutWorkers,
+                  sparsePatterns,
+                )
               : Effect.void,
           ),
           Effect.andThen(

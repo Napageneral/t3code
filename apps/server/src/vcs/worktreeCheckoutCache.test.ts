@@ -109,15 +109,16 @@ const setup = Effect.gen(function* () {
     create,
     checkedOutWithGit,
     cacheDir: worktreeCheckoutCacheDir,
-    build: (worktreePath: string) => provide(cache.build(worktreePath, 0, "0")),
+    build: (worktreePath: string, sparsePatterns?: string | null) =>
+      provide(cache.build(worktreePath, 0, "0", sparsePatterns)),
   };
 });
 
-// Every tracked file and its type, mode and contents, so two checkouts can be compared.
+// Every tracked file present on disk and its type, mode and contents, so two checkouts can be compared.
 const snapshot = (worktreePath: string) =>
   sh(worktreePath, ["ls-files", "-z"])
     .split("\0")
-    .filter(Boolean)
+    .filter((name) => Boolean(name) && NodeFS.existsSync(NodePath.join(worktreePath, name)))
     .map((name) => {
       const file = NodePath.join(worktreePath, name);
       const stat = NodeFS.lstatSync(file);
@@ -128,11 +129,12 @@ const snapshot = (worktreePath: string) =>
       ];
     });
 
-// Git's recorded stat data matches each file, so status will not re-read them.
+// Git's recorded stat data matches each materialized file, so status will not re-read them.
 const indexMatchesFiles = (worktreePath: string) => {
   const debug = sh(worktreePath, ["ls-files", "--debug"]);
   for (const block of debug.split(/\n(?=\S)/)) {
     const name = block.split("\n")[0]!;
+    if (!NodeFS.existsSync(NodePath.join(worktreePath, name))) continue;
     const ino = Number(block.match(/ino: (\d+)/)![1]);
     const size = Number(block.match(/size: (\d+)/)![1]);
     const stat = NodeFS.lstatSync(NodePath.join(worktreePath, name), { bigint: true });
@@ -310,5 +312,58 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
       assert.deepStrictEqual(snapshot(created), snapshot(stock));
       assert.equal(sh(created, ["status", "--porcelain"]), "");
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "caches and clones sparse checkouts configured via t3.json and moves them forward",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setup;
+        const patterns = "/*\n!/heavy/\n";
+        NodeFS.mkdirSync(NodePath.join(fixture.repo, ".t3"), { recursive: true });
+        NodeFS.mkdirSync(NodePath.join(fixture.repo, "heavy"), { recursive: true });
+        NodeFS.writeFileSync(
+          NodePath.join(fixture.repo, "t3.json"),
+          JSON.stringify({ worktreeSparsePatternsPath: ".t3/sparse-checkout" }),
+        );
+        NodeFS.writeFileSync(NodePath.join(fixture.repo, ".t3", "sparse-checkout"), patterns);
+        NodeFS.writeFileSync(NodePath.join(fixture.repo, "heavy", "big.bin"), "skip-me\n");
+        sh(fixture.repo, ["add", "-A"]);
+        sh(fixture.repo, ["commit", "-qm", "enable sparse checkout"]);
+
+        const stock = yield* fixture.create("stock-sparse", "main", false);
+        assert.isFalse(NodeFS.existsSync(NodePath.join(stock, "heavy", "big.bin")));
+        yield* fixture.build(stock, patterns);
+
+        const fast = yield* fixture.create("fast-sparse");
+        assert.isFalse(fixture.checkedOutWithGit("fast-sparse"));
+        assert.isFalse(NodeFS.existsSync(NodePath.join(fast, "heavy", "big.bin")));
+        assert.deepStrictEqual(snapshot(fast), snapshot(stock));
+        assert.equal(sh(fast, ["status", "--porcelain"]), "");
+        assert.isTrue(indexMatchesFiles(fast));
+
+        // Advance main with changes inside both materialized and excluded paths.
+        NodeFS.writeFileSync(NodePath.join(fixture.repo, "README.md"), "# sparse updated\n");
+        NodeFS.writeFileSync(NodePath.join(fixture.repo, "heavy", "big2.bin"), "still-skip\n");
+        sh(fixture.repo, ["add", "-A"]);
+        sh(fixture.repo, ["commit", "-qm", "sparse advance"]);
+
+        const moved = yield* fixture.create("fast-sparse-moved");
+        assert.isFalse(fixture.checkedOutWithGit("fast-sparse-moved"));
+        assert.isFalse(NodeFS.existsSync(NodePath.join(moved, "heavy")));
+        assert.equal(
+          NodeFS.readFileSync(NodePath.join(moved, "README.md"), "utf8"),
+          "# sparse updated\n",
+        );
+        assert.equal(sh(moved, ["status", "--porcelain"]), "");
+
+        // Changing the sparse pattern file invalidates the old cache entry cleanly.
+        NodeFS.writeFileSync(NodePath.join(fixture.repo, ".t3", "sparse-checkout"), "/*\n");
+        sh(fixture.repo, ["add", "-A"]);
+        sh(fixture.repo, ["commit", "-qm", "include heavy again"]);
+        const unexcluded = yield* fixture.create("sparse-changed");
+        assert.isTrue(NodeFS.existsSync(NodePath.join(unexcluded, "heavy", "big.bin")));
+        assert.equal(sh(unexcluded, ["status", "--porcelain"]), "");
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 });
