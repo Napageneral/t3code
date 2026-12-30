@@ -23,22 +23,40 @@ function makeFakeCpScript(
     behavior === "succeed"
       ? `#!/bin/sh
 set -eu
-# Validate required --reflink=always flag and drop Linux-only flags before calling host cp.
+# Validate required --reflink=always flag and support both -T and -t <dir> before calling host cp.
 has_reflink=0
-args=""
-src=""
-dst=""
-for a in "$@"; do
-  case "$a" in
-    --reflink=always) has_reflink=1 ;;
-    -T|-a|--) ;;
-    *)
-      if [ -z "$src" ]; then src="$a"; else dst="$a"; fi
-      ;;
-  esac
+target_dir=""
+expect_t=0
+set -- "$@"
+args_done=0
+srcs=""
+while [ "$#" -gt 0 ]; do
+  a="$1"
+  shift
+  if [ "$expect_t" -eq 1 ]; then
+    target_dir="$a"
+    expect_t=0
+    continue
+  fi
+  if [ "$args_done" -eq 0 ]; then
+    case "$a" in
+      --reflink=always) has_reflink=1; continue ;;
+      -t) expect_t=1; continue ;;
+      -T|-a) continue ;;
+      --) args_done=1; continue ;;
+    esac
+  fi
+  break_handled=1
+  if [ -n "$target_dir" ]; then
+    cp -a "$a" "$target_dir/"
+  else
+    # Two-argument form: src dst
+    dst="$1"
+    cp -a "$a" "$dst"
+    break
+  fi
 done
 [ "$has_reflink" -eq 1 ] || { echo "missing --reflink=always" >&2; exit 2; }
-cp -a "$src" "$dst"
 `
       : behavior === "fail-unsupported"
         ? `#!/bin/sh
@@ -47,7 +65,15 @@ exit 1
 `
         : `#!/bin/sh
 # Simulate partial write before failing on reflink error.
-eval dst="\\\${$#}"
+target_dir=""
+expect_t=0
+last=""
+for a in "$@"; do
+  if [ "$expect_t" -eq 1 ]; then target_dir="$a"; expect_t=0; continue; fi
+  if [ "$a" = "-t" ]; then expect_t=1; continue; fi
+  last="$a"
+done
+dst="\${target_dir:-$last}"
 mkdir -p "$dst"
 echo partial > "$dst/leftover"
 echo "cp: failed to clone: Operation not supported" >&2

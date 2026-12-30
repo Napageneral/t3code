@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/node-builtin-import -- Linux reflink probing/cloning uses cp(1), lstat and rm directly.
+// oxlint-disable effecttsgo/node-builtin-import -- Linux reflink probing/cloning uses cp(1), lstat, mkdir and rm directly.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
@@ -14,6 +14,10 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
+
+const LINUX_REFLINK_MAX_WORKERS = 16;
+const LINUX_REFLINK_MAX_DEPTH = 2;
+const LINUX_REFLINK_FILE_BATCH = 200;
 
 export class CheckoutCloneError extends Schema.TaggedError<CheckoutCloneError>()(
   "CheckoutCloneError",
@@ -118,15 +122,94 @@ export const probeLinuxReflink = Effect.fn("CheckoutCloner.probeLinuxReflink")(f
   }).pipe(Effect.orElseSucceed(() => false));
 });
 
+type ReflinkJob =
+  | { readonly type: "files"; readonly destDir: string; readonly files: ReadonlyArray<string> }
+  | { readonly type: "dir"; readonly src: string; readonly dst: string };
+
+class AsyncSlotLimiter {
+  private active = 0;
+  private readonly queue: Array<() => void> = [];
+  private readonly limit: number;
+
+  constructor(limit: number) {
+    this.limit = Math.max(1, limit);
+  }
+
+  async run<T>(task: () => Promise<T>): Promise<T> {
+    if (this.active >= this.limit) {
+      await new Promise<void>((resolve) => {
+        this.queue.push(resolve);
+      });
+    }
+    this.active++;
+    try {
+      return await task();
+    } finally {
+      this.active--;
+      const next = this.queue.shift();
+      if (next) next();
+    }
+  }
+}
+
+async function collectReflinkJobs(
+  srcDir: string,
+  dstDir: string,
+  depth: number,
+  maxDepth: number,
+  jobs: Array<ReflinkJob>,
+): Promise<void> {
+  const entries = await NodeFSP.readdir(srcDir, { withFileTypes: true });
+  const files: Array<string> = [];
+  const subdirs: Array<string> = [];
+  for (const entry of entries) {
+    if (entry.isDirectory()) {
+      subdirs.push(entry.name);
+    } else {
+      files.push(NodePath.join(srcDir, entry.name));
+    }
+  }
+  for (let start = 0; start < files.length; start += LINUX_REFLINK_FILE_BATCH) {
+    jobs.push({
+      type: "files",
+      destDir: dstDir,
+      files: files.slice(start, start + LINUX_REFLINK_FILE_BATCH),
+    });
+  }
+  if (depth < maxDepth && subdirs.length > 0) {
+    for (const name of subdirs) {
+      const srcSub = NodePath.join(srcDir, name);
+      const dstSub = NodePath.join(dstDir, name);
+      const subStat = await NodeFSP.lstat(srcSub);
+      await NodeFSP.mkdir(dstSub, { mode: subStat.mode & 0o7777 });
+      await collectReflinkJobs(srcSub, dstSub, depth + 1, maxDepth, jobs);
+    }
+  } else {
+    for (const name of subdirs) {
+      jobs.push({
+        type: "dir",
+        src: NodePath.join(srcDir, name),
+        dst: NodePath.join(dstDir, name),
+      });
+    }
+  }
+}
+
 /**
- * Clones a file or directory hierarchy on Linux using `cp -a -T --reflink=always`.
+ * Clones a file or directory hierarchy on Linux using parallel `cp -a --reflink=always`.
  * Matches `clonefile(2)` semantics: fails with EEXIST if `destination` already exists, never
- * falls back to a full data copy, and removes any partial destination on failure.
+ * falls back to a full data copy, preserves nanosecond mtimes/symlinks, and removes any partial
+ * destination on failure.
  */
 export function makeLinuxReflinkCloner(options?: {
   readonly cpBinary?: string;
+  readonly maxWorkers?: number;
+  readonly maxDepth?: number;
 }): (source: string, destination: string) => Effect.Effect<void, CheckoutCloneError> {
   const cpBinary = options?.cpBinary ?? "cp";
+  const maxDepth = options?.maxDepth ?? LINUX_REFLINK_MAX_DEPTH;
+  const limiter = new AsyncSlotLimiter(options?.maxWorkers ?? LINUX_REFLINK_MAX_WORKERS);
+
   return Effect.fn("CheckoutCloner.cpReflink")(function* (source: string, destination: string) {
     const exists = yield* Effect.tryPromise({
       try: async () => {
@@ -150,7 +233,33 @@ export function makeLinuxReflinkCloner(options?: {
     yield* Effect.tryPromise({
       try: async () => {
         try {
-          await execCp(cpBinary, ["-a", "-T", "--reflink=always", "--", source, destination]);
+          const sourceStat = await NodeFSP.lstat(source);
+          if (!sourceStat.isDirectory() || maxDepth <= 0) {
+            await limiter.run(() =>
+              execCp(cpBinary, ["-a", "-T", "--reflink=always", "--", source, destination]),
+            );
+            return;
+          }
+          await NodeFSP.mkdir(destination, { mode: sourceStat.mode & 0o7777 });
+          const jobs: Array<ReflinkJob> = [];
+          await collectReflinkJobs(source, destination, 0, maxDepth, jobs);
+          // oxlint-disable-next-line effecttsgo/promise-all-in-effect -- bounded by AsyncSlotLimiter across cp workers
+          await Promise.all(
+            jobs.map((job) =>
+              limiter.run(() =>
+                job.type === "files"
+                  ? execCp(cpBinary, [
+                      "-a",
+                      "--reflink=always",
+                      "-t",
+                      job.destDir,
+                      "--",
+                      ...job.files,
+                    ])
+                  : execCp(cpBinary, ["-a", "-T", "--reflink=always", "--", job.src, job.dst]),
+              ),
+            ),
+          );
         } catch (cause) {
           await NodeFSP.rm(destination, { recursive: true, force: true }).catch(() => {});
           throw cause;
@@ -188,8 +297,8 @@ export const supportsFastWorktreeCheckout = Effect.fn(
 });
 
 /**
- * Platform copy-on-write folder cloner: macOS `clonefile(2)` via `ffi-rs`, or Linux
- * `cp -a -T --reflink=always` when the cache and worktrees directories share a reflink-capable
+ * Platform copy-on-write folder cloner: macOS `clonefile(2)` via `ffi-rs`, or parallel Linux
+ * `cp -a --reflink=always` when the cache and worktrees directories share a reflink-capable
  * filesystem; elsewhere undefined.
  */
 export const layer = Layer.effect(

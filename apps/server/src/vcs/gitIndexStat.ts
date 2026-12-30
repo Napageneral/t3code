@@ -22,7 +22,11 @@ export interface IndexEntryStat {
 
 export interface ParsedIndex {
   readonly bytes: Uint8Array;
-  readonly entries: ReadonlyArray<{ readonly offset: number; readonly path: string }>;
+  readonly entries: ReadonlyArray<{
+    readonly offset: number;
+    readonly path: string;
+    readonly skipWorktree: boolean;
+  }>;
 }
 
 const ENTRY_FIXED_BYTES = 62;
@@ -48,11 +52,17 @@ const encoder = new TextEncoder();
 
 /**
  * Reads a SHA-1 index that T3 wrote itself (versions 2 and 3). Anything else, including
- * conflicts, sparse entries, split indexes and fsmonitor data, returns null so callers use Git.
+ * conflicts, split indexes, assume-valid entries, and fsmonitor data, returns null so callers
+ * use Git. Sparse `SKIP_WORKTREE` entries are rejected unless `allowSkipWorktree` is set.
  */
-export function parseIndex(bytes: Uint8Array): ParsedIndex | null {
+export function parseIndex(
+  bytes: Uint8Array,
+  options?: { readonly allowSkipWorktree?: boolean },
+): ParsedIndex | null {
   const scan = scanIndex(bytes, true, UNSAFE_EXTENSIONS);
-  return scan === null || scan.flagged ? null : { bytes, entries: scan.entries };
+  if (scan === null || scan.assumeValid) return null;
+  if (scan.flagged && options?.allowSkipWorktree !== true) return null;
+  return { bytes, entries: scan.entries };
 }
 
 /**
@@ -218,6 +228,8 @@ interface IndexCursor {
   nameStart: number;
   nameEnd: number;
   flagged: boolean;
+  assumeValid: boolean;
+  entrySkipWorktree: boolean;
 }
 
 function openIndex(bytes: Uint8Array): IndexCursor | null {
@@ -243,6 +255,8 @@ function openIndex(bytes: Uint8Array): IndexCursor | null {
     nameStart: 0,
     nameEnd: 0,
     flagged: false,
+    assumeValid: false,
+    entrySkipWorktree: false,
   };
 }
 
@@ -254,11 +268,18 @@ function advanceIndexEntry(cursor: IndexCursor, rejectDirectory: boolean): boole
   }
   const flags = view.getUint16(offset + 60);
   if (flags & FLAG_STAGE) return false;
-  if (flags & FLAG_ASSUME_VALID) cursor.flagged = true;
+  cursor.entrySkipWorktree = false;
+  if (flags & FLAG_ASSUME_VALID) {
+    cursor.flagged = true;
+    cursor.assumeValid = true;
+  }
   let nameStart = offset + ENTRY_FIXED_BYTES;
   if (flags & FLAG_EXTENDED) {
     if (version < 3 || nameStart + 2 > bodyEnd) return false;
-    if (view.getUint16(nameStart) & EXTENDED_SKIP_WORKTREE) cursor.flagged = true;
+    if (view.getUint16(nameStart) & EXTENDED_SKIP_WORKTREE) {
+      cursor.flagged = true;
+      cursor.entrySkipWorktree = true;
+    }
     nameStart += 2;
   }
   const nameLength = flags & FLAG_NAME_LENGTH;
@@ -326,21 +347,22 @@ function scanIndex(
   bytes: Uint8Array,
   withPaths: boolean,
   unsafeExtensions: ReadonlySet<string>,
-): (ParsedIndex & { readonly flagged: boolean }) | null {
+): (ParsedIndex & { readonly flagged: boolean; readonly assumeValid: boolean }) | null {
   const cursor = openIndex(bytes);
   if (cursor === null) return null;
-  const entries: Array<{ offset: number; path: string }> = [];
+  const entries: Array<{ offset: number; path: string; skipWorktree: boolean }> = [];
   while (cursor.index < cursor.count) {
     if (!advanceIndexEntry(cursor, false)) return null;
     if (withPaths) {
       entries.push({
         offset: cursor.entryOffset,
         path: decoder.decode(bytes.subarray(cursor.nameStart, cursor.nameEnd)),
+        skipWorktree: cursor.entrySkipWorktree,
       });
     }
   }
   return validateIndexExtensions(cursor, unsafeExtensions)
-    ? { bytes, entries, flagged: cursor.flagged }
+    ? { bytes, entries, flagged: cursor.flagged, assumeValid: cursor.assumeValid }
     : null;
 }
 
@@ -375,6 +397,10 @@ export function restatIndex(
   for (const [index, entry] of parsed.entries.entries()) {
     const stat = stats[index];
     const offset = entry.offset;
+    if (entry.skipWorktree) {
+      if (options.verify && stat !== undefined) return null;
+      continue;
+    }
     const kind = kindForMode(view.getUint32(offset + 24));
     if (stat === undefined) {
       if (kind !== "directory") return null;

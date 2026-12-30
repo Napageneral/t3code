@@ -39,17 +39,23 @@ const MIN_GIT = [2, 42] as const;
 const CHECKOUT_CONFIG =
   "^(core\\.(autocrlf|eol|symlinks|safecrlf|checkroundtripencoding|precomposeunicode|ignorecase|filemode|attributesfile|sparsecheckout)|filter\\.|lfs\\.|extensions\\.)";
 // Keeps cache indexes in the one format the stat rewriter reads.
-const CACHE_INDEX_CONFIG = [
+const CACHE_INDEX_BASE_CONFIG = [
   "index.version=2",
   "index.skipHash=false",
   "core.splitIndex=false",
   "core.untrackedCache=false",
   "core.fsmonitor=false",
-  "core.sparseCheckout=false",
   // Private builds must not run the repository's hooks.
   "core.hooksPath=/dev/null",
   "submodule.recurse=false",
-].flatMap((setting) => ["-c", setting]);
+];
+const cacheIndexConfig = (allowSparse: boolean) =>
+  [
+    ...CACHE_INDEX_BASE_CONFIG,
+    allowSparse ? "core.sparseCheckout=true" : "core.sparseCheckout=false",
+    ...(allowSparse ? ["core.sparseCheckoutCone=false"] : []),
+  ].flatMap((setting) => ["-c", setting]);
+const CACHE_INDEX_CONFIG = cacheIndexConfig(false);
 
 // How a case- and normalization-insensitive volume such as default APFS compares names.
 const foldCase = (file: string) => file.normalize("NFC").toLowerCase();
@@ -196,10 +202,25 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     ),
   );
 
-  // Null for setups the cache cannot reproduce, such as sparse checkouts.
+  const gitDirOf = Effect.fn("WorktreeCheckoutCache.gitDirOf")(function* (worktreePath: string) {
+    const contents = (yield* fileSystem.readFileString(path.join(worktreePath, ".git"))).replace(
+      /[\r\n]+$/u,
+      "",
+    );
+    const prefix = "gitdir: ";
+    if (!contents.startsWith(prefix) || contents.length === prefix.length) {
+      return yield* new WorktreeCheckoutCacheError({
+        detail: `${worktreePath} is not a linked worktree`,
+      });
+    }
+    return path.resolve(worktreePath, contents.slice(prefix.length));
+  });
+
+  // Null for setups the cache cannot reproduce, such as ad-hoc sparse checkouts without T3 patterns.
   const fingerprint = Effect.fn("WorktreeCheckoutCache.fingerprint")(function* (
     cwd: string,
     commonDir: string,
+    allowSparse = false,
   ) {
     const config =
       (yield* git("fingerprint", cwd, ["config", "--null", "--get-regexp", CHECKOUT_CONFIG])) ?? "";
@@ -213,7 +234,16 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
           : ([pair.slice(0, newline), pair.slice(newline + 1)] as const);
       });
     const sparse = pairs.findLast(([key]) => key === "core.sparsecheckout")?.[1];
-    if (sparse !== undefined && !GIT_FALSE.has(sparse.toLowerCase())) return null;
+    if (!allowSparse && sparse !== undefined && !GIT_FALSE.has(sparse.toLowerCase())) return null;
+    let sparsePatternsContents: string | null = null;
+    if (allowSparse) {
+      const gitDir = yield* gitDirOf(cwd).pipe(Effect.orElseSucceed(() => null));
+      if (gitDir === null) return null;
+      sparsePatternsContents = yield* fileSystem
+        .readFileString(path.join(gitDir, "info", "sparse-checkout"))
+        .pipe(Effect.orElseSucceed(() => null));
+      if (sparsePatternsContents === null || sparsePatternsContents.trim() === "") return null;
+    }
     const attributesFile = pairs
       .findLast(([key]) => key === "core.attributesfile")?.[1]
       ?.replace(/^~(?=$|\/)/, homeDirectory);
@@ -234,6 +264,9 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     );
     const hash = NodeCrypto.createHash("sha256").update(config);
     for (const contents of attributes) hash.update("\0").update(contents);
+    if (sparsePatternsContents !== null) {
+      hash.update("\0sparse-checkout\0").update(sparsePatternsContents);
+    }
     return hash.digest("hex").slice(0, 16);
   });
 
@@ -314,10 +347,15 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     readonly target: string;
     readonly root: string;
     readonly verify: boolean;
+    readonly allowSkipWorktree?: boolean;
   }) {
-    const parsed = parseIndex(yield* fileSystem.readFile(input.source));
+    const parsed = parseIndex(
+      yield* fileSystem.readFile(input.source),
+      input.allowSkipWorktree === true ? { allowSkipWorktree: true } : undefined,
+    );
     if (parsed === null) return null;
     const paths = parsed.entries.map((entry) => entry.path);
+    const skipWorktree = parsed.entries.map((entry) => entry.skipWorktree);
     const stats = yield* statEntries(input.root, paths);
     const restated = restatIndex(parsed, stats, { verify: input.verify });
     if (restated === null) return null;
@@ -327,7 +365,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
         .writeFile(temporary, restated)
         .pipe(Effect.andThen(fileSystem.rename(temporary, input.target))),
     );
-    return { paths, stats };
+    return { paths, stats, skipWorktree };
   });
 
   // Untraced: one stat per folder, already covered by the caller's span.
@@ -357,11 +395,15 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     recorded: {
       readonly paths: ReadonlyArray<string>;
       readonly stats: ReadonlyArray<IndexEntryStat | undefined>;
+      readonly skipWorktree: ReadonlyArray<boolean>;
     },
   ) {
-    const directories = parentDirectories(recorded.paths);
+    const materializedPaths = recorded.paths.filter((_, index) => !recorded.skipWorktree[index]);
+    const directories = parentDirectories(materializedPaths);
     for (const [index, entryPath] of recorded.paths.entries()) {
-      if (recorded.stats[index]?.kind === "directory") directories.add(entryPath);
+      if (!recorded.skipWorktree[index] && recorded.stats[index]?.kind === "directory") {
+        directories.add(entryPath);
+      }
     }
     // Folders whose names differ only in case share one spelling on disk, which depends on history.
     const folded = new Set([...directories].map((directory) => foldCase(directory)));
@@ -498,20 +540,6 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     (effect) => Effect.ignore(Effect.uninterruptible(effect)),
   );
 
-  const gitDirOf = Effect.fn("WorktreeCheckoutCache.gitDirOf")(function* (worktreePath: string) {
-    const contents = (yield* fileSystem.readFileString(path.join(worktreePath, ".git"))).replace(
-      /[\r\n]+$/u,
-      "",
-    );
-    const prefix = "gitdir: ";
-    if (!contents.startsWith(prefix) || contents.length === prefix.length) {
-      return yield* new WorktreeCheckoutCacheError({
-        detail: `${worktreePath} is not a linked worktree`,
-      });
-    }
-    return path.resolve(worktreePath, contents.slice(prefix.length));
-  });
-
   /**
    * Creates the worktree from the cache. False means nothing was created and the caller should
    * run `git worktree add`; any partial worktree has been removed again.
@@ -522,8 +550,12 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     readonly refName: string;
     readonly checkoutWorkers: string;
     readonly lockReason?: string | undefined;
+    readonly sparsePatterns?: string | null | undefined;
+    readonly setSparseCheckout?: (() => Effect.Effect<void, GitCommandError>) | undefined;
   }) {
     if (!(yield* gitSupported)) return false;
+    const allowSparse = input.sparsePatterns != null;
+    if (allowSparse && input.setSparseCheckout === undefined) return false;
     const worktreePath = path.resolve(input.cwd, input.worktreePath);
     const requested = yield* describe(input.cwd, input.refName);
     if (requested === null) return false;
@@ -541,10 +573,13 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     }
 
     const populate = Effect.gen(function* () {
+      if (allowSparse && input.setSparseCheckout) {
+        yield* input.setSparseCheckout();
+      }
       // What Git checked out, which can differ from `requested` when a tag shares the branch name.
       const target = yield* describe(worktreePath, "HEAD");
       if (target === null || (yield* fileSystem.exists(target.indexHook))) return null;
-      const worktreeFingerprint = yield* fingerprint(worktreePath, target.commonDir);
+      const worktreeFingerprint = yield* fingerprint(worktreePath, target.commonDir, allowSparse);
       if (worktreeFingerprint === null) return null;
       const compatible = entries.filter((entry) => entry.fingerprint === worktreeFingerprint);
       let base = compatible.find((entry) => entry.tree === target.tree);
@@ -570,7 +605,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
       yield* Effect.forEach(
         yield* fileSystem.readDirectory(files),
         (name) => clone(path.join(files, name), path.join(worktreePath, name)),
-        { discard: true },
+        { discard: true, concurrency: 8 },
       );
       // Checked again: a file added during the clone would otherwise come along unnoticed.
       if (!(yield* directoriesUnchanged(base))) return yield* reject(base);
@@ -581,18 +616,25 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
         target: path.join(yield* gitDirOf(worktreePath), "index"),
         root: worktreePath,
         verify: true,
+        allowSkipWorktree: allowSparse,
       });
       if (restated === null) return yield* reject(base);
       if (base.tree === target.tree || changes === null) return target;
       if (changes.added.length > 0) {
         // On a case-insensitive volume an added path can land on a file the cached tree kept.
         const deleted = new Set(changes.deleted);
-        const kept = restated.paths.filter((file) => !deleted.has(file));
+        const kept = restated.paths.filter(
+          (file, index) => !restated.skipWorktree[index] && !deleted.has(file),
+        );
         const names = new Set(kept.map((file) => foldCase(file)));
         // A new folder whose name differs only in case would keep the cached spelling.
         const keptFolders = parentDirectories(kept);
         for (const [index, file] of restated.paths.entries()) {
-          if (restated.stats[index]?.kind === "directory" && !deleted.has(file))
+          if (
+            !restated.skipWorktree[index] &&
+            restated.stats[index]?.kind === "directory" &&
+            !deleted.has(file)
+          )
             keptFolders.add(file);
         }
         const spellings = new Map(
@@ -717,11 +759,13 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     // From before the worktree was checked out, so a `clear` during the checkout also counts.
     generationAtStart: number,
     checkoutWorkers: string,
+    sparsePatterns?: string | null,
   ) {
     if (!(yield* gitSupported)) return;
+    const allowSparse = sparsePatterns != null;
     const target = yield* describe(worktreePath, "HEAD");
     if (target === null) return;
-    const entryFingerprint = yield* fingerprint(worktreePath, target.commonDir);
+    const entryFingerprint = yield* fingerprint(worktreePath, target.commonDir, allowSparse);
     if (entryFingerprint === null) return;
     const entryName = `${target.tree}-${entryFingerprint}`;
     yield* fileSystem.makeDirectory(target.bucket, { recursive: true });
@@ -756,7 +800,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
         "build",
         worktreePath,
         [
-          ...CACHE_INDEX_CONFIG,
+          ...cacheIndexConfig(allowSparse),
           "-c",
           `checkout.workers=${checkoutWorkers}`,
           `--work-tree=${stagingFiles}`,
@@ -779,6 +823,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
             target: stagingIndex,
             root: stagingFiles,
             verify: true,
+            allowSkipWorktree: allowSparse,
           });
           if (restated === null) return false;
           return (yield* withIndex(["read-tree", "-m", "-u", from.tree, target.tree])) !== null;
@@ -800,6 +845,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
         target: stagingIndex,
         root: stagingFiles,
         verify: false,
+        allowSkipWorktree: allowSparse,
       });
       if (recorded === null) {
         return yield* new WorktreeCheckoutCacheError({
@@ -841,11 +887,16 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
   });
 
   /** Caches the worktree's checkout in the background, so the next worktree can clone it. */
-  const schedule = (worktreePath: string, generationAtStart: number, checkoutWorkers: string) =>
+  const schedule = (
+    worktreePath: string,
+    generationAtStart: number,
+    checkoutWorkers: string,
+    sparsePatterns?: string | null,
+  ) =>
     Effect.suspend(() => {
       if (pendingBuilds.has(worktreePath)) return Effect.void;
       pendingBuilds.add(worktreePath);
-      return build(worktreePath, generationAtStart, checkoutWorkers).pipe(
+      return build(worktreePath, generationAtStart, checkoutWorkers, sparsePatterns).pipe(
         builds.withPermits(1),
         Effect.ignoreCause({ log: true }),
         Effect.ensuring(Effect.sync(() => pendingBuilds.delete(worktreePath))),
